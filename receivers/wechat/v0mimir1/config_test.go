@@ -17,8 +17,10 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/prometheus/alertmanager/config"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v2"
+	yamlv3 "gopkg.in/yaml.v3"
 
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
 	"github.com/grafana/alerting/receivers"
@@ -103,6 +105,48 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+func TestAPISecretDecodingMatchesFork(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  string
+		valid bool
+	}{
+		{name: "omitted", input: `{}`, valid: true},
+		{name: "null", input: `{"api_secret":null}`, valid: true},
+		{name: "empty", input: `{"api_secret":""}`, valid: true},
+		{name: "scalar", input: `{"api_secret":" inline "}`, want: " inline ", valid: true},
+		{name: "object", input: `{"api_secret":{"value":"inline"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, decoder := range []struct {
+				name      string
+				unmarshal func([]byte, any) error
+			}{
+				{name: "JSON", unmarshal: json.Unmarshal},
+				{name: "YAML v2", unmarshal: yaml.UnmarshalStrict},
+				{name: "YAML v3", unmarshal: yamlv3.Unmarshal},
+			} {
+				t.Run(decoder.name, func(t *testing.T) {
+					var local Config
+					var fork config.WechatConfig
+					localErr := decoder.unmarshal([]byte(tc.input), &local)
+					forkErr := decoder.unmarshal([]byte(tc.input), &fork)
+					if !tc.valid {
+						require.Error(t, localErr)
+						require.Error(t, forkErr)
+						return
+					}
+					require.NoError(t, localErr)
+					require.NoError(t, forkErr)
+					require.Equal(t, receivers.Secret(tc.want), local.APISecret)
+					require.Equal(t, tc.want, string(fork.APISecret))
+				})
+			}
+		})
+	}
+}
+
 func TestNewConfig(t *testing.T) {
 	defaultHTTPConfig := httpcfg.DefaultHTTPClientConfig
 
@@ -130,6 +174,15 @@ func TestNewConfig(t *testing.T) {
 			name: "Error if missing api_secret",
 			settings: `{
 				"api_url": "http://localhost",
+				"corp_id": "corp"
+			}`,
+			expectedInitError: "missing api_secret in wechat config",
+		},
+		{
+			name: "File setting cannot supply the API secret",
+			settings: `{
+				"api_url": "http://localhost",
+				"api_secret_file": "unused.txt",
 				"corp_id": "corp"
 			}`,
 			expectedInitError: "missing api_secret in wechat config",

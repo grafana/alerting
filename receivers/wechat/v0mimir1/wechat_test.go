@@ -16,16 +16,47 @@ package v0mimir1
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/go-kit/log"
+	"github.com/prometheus/alertmanager/notify"
 	"github.com/prometheus/alertmanager/notify/test"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/grafana/alerting/receivers"
 
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
 )
+
+func TestWechatUsesInlineSecretForAuthentication(t *testing.T) {
+	const secret = " inline secret "
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/gettoken":
+			assert.Equal(t, secret, r.URL.Query().Get("corpsecret"))
+			_, _ = fmt.Fprint(w, `{"access_token":"test-token"}`)
+		case "/message/send":
+			assert.Equal(t, "test-token", r.URL.Query().Get("access_token"))
+			_, _ = fmt.Fprint(w, `{"errcode":0}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	cfg := GetFullValidConfig()
+	cfg.APIURL = receivers.MustParseURL(server.URL + "/")
+	cfg.APISecret = secret
+	cfg.HTTPConfig = nil
+	notifier, err := New(&cfg, test.CreateTmpl(t), log.NewNopLogger())
+	require.NoError(t, err)
+
+	retry, err := notifier.Notify(notify.WithGroupKey(t.Context(), "test"))
+	require.NoError(t, err)
+	require.False(t, retry)
+}
 
 func TestWechatRedactedURLOnInitialAuthentication(t *testing.T) {
 	ctx, u, fn := test.GetContextWithCancelingURL()

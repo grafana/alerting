@@ -73,7 +73,15 @@ type weChatResponse struct {
 
 // New returns a new Wechat notifier.
 func New(c *Config, t *template.Template, l log.Logger, httpOpts ...commoncfg.HTTPClientOption) (*Notifier, error) {
-	client, err := httpcfg.NewClientFromConfig(c.HTTPConfig, "wechat", httpOpts...)
+	httpConfig := c.HTTPConfig
+	if httpConfig == nil {
+		httpConfig = &httpcfg.DefaultHTTPClientConfig
+	}
+	converted := httpConfig.ToCommonHTTPClientConfig()
+	if err := converted.Validate(); err != nil {
+		return nil, err
+	}
+	client, err := notify.NewClientWithTracing(*converted, "wechat", httpOpts...)
 	if err != nil {
 		return nil, err
 	}
