@@ -298,6 +298,14 @@ func getSearchJql(conf Config, groupID string, firing bool) issueSearch {
 		fmt.Fprintf(&jql, `resolution != %q and `, conf.WontFixResolution)
 	}
 
+	if len(conf.IgnoreStatuses) > 0 {
+		quoted := make([]string, 0, len(conf.IgnoreStatuses))
+		for _, status := range conf.IgnoreStatuses {
+			quoted = append(quoted, fmt.Sprintf("%q", status))
+		}
+		fmt.Fprintf(&jql, `status not in (%s) and `, strings.Join(quoted, ", "))
+	}
+
 	if firing {
 		if conf.ReopenTransition == "" {
 			jql.WriteString(`statusCategory != Done and `)

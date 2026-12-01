@@ -73,6 +73,14 @@ func TestNewConfig(t *testing.T) {
 			expectedInitError: `dedup_key_field must match the format [0-9]+`,
 		},
 		{
+			name:     "Error if ignore_statuses contains an empty value",
+			settings: `{"api_url": "http://localhost", "project": "test", "issue_type": "test", "ignore_statuses": ["Pending Closure", " "]}`,
+			secureSettings: map[string][]byte{
+				"api_token": []byte("test-token"),
+			},
+			expectedInitError: `ignore_statuses must not contain empty values`,
+		},
+		{
 			name:     "Error if both user/password and token provided",
 			settings: `{"api_url": "http://localhost", "project": "test", "issue_type": "test"}`,
 			secureSettings: map[string][]byte{
@@ -201,6 +209,7 @@ func TestNewConfig(t *testing.T) {
 				ResolveTransition: "Test Resolve Transition",
 				WontFixResolution: "Test Won't Fix Resolution",
 				ReopenDuration:    model.Duration(1 * time.Minute),
+				IgnoreStatuses:    []string{"Test Ignored Status", "Test Ignored Status 2"},
 				DedupKeyFieldName: "10000",
 				Fields: map[string]any{
 					"test-field": "test-value",
@@ -225,6 +234,7 @@ func TestNewConfig(t *testing.T) {
 				ResolveTransition: "Test Resolve Transition",
 				WontFixResolution: "Test Won't Fix Resolution",
 				ReopenDuration:    model.Duration(1 * time.Minute),
+				IgnoreStatuses:    []string{"Test Ignored Status", "Test Ignored Status 2"},
 				DedupKeyFieldName: "10000",
 				Fields: map[string]any{
 					"test-field": "test-value",

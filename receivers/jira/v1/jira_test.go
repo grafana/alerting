@@ -625,6 +625,34 @@ func TestGetSearchJql(t *testing.T) {
 			expectedJql: `resolution != "won't fix" and statusCategory != Done and labels = "ALERT{group1}" and project="TEST" order by status ASC,resolutiondate DESC`,
 		},
 		{
+			name: "firing and ignored statuses",
+			conf: Config{
+				Project:        "TEST",
+				IgnoreStatuses: []string{"Resolved: Pending Closure", `Won't "Do"`},
+			},
+			firing:      true,
+			expectedJql: `status not in ("Resolved: Pending Closure", "Won't \"Do\"") and statusCategory != Done and labels = "ALERT{group1}" and project="TEST" order by status ASC,resolutiondate DESC`,
+		},
+		{
+			name: "firing, ignored statuses and reopen transition is set",
+			conf: Config{
+				Project:          "TEST",
+				ReopenTransition: "test",
+				IgnoreStatuses:   []string{"Pending Closure"},
+			},
+			firing:      true,
+			expectedJql: `status not in ("Pending Closure") and labels = "ALERT{group1}" and project="TEST" order by status ASC,resolutiondate DESC`,
+		},
+		{
+			name: "resolved and ignored statuses",
+			conf: Config{
+				Project:        "TEST",
+				IgnoreStatuses: []string{"Pending Closure"},
+			},
+			firing:      false,
+			expectedJql: `status not in ("Pending Closure") and statusCategory != Done and labels = "ALERT{group1}" and project="TEST" order by status ASC,resolutiondate DESC`,
+		},
+		{
 			name: "resolved and custom dedup key field",
 			conf: Config{
 				Project:           "TEST",

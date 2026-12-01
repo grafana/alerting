@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strings"
 
 	"github.com/pkg/errors"
 	"github.com/prometheus/common/model"
@@ -38,6 +39,9 @@ type Config struct {
 	ResolveTransition string         `json:"resolve_transition,omitempty" yaml:"resolve_transition,omitempty"`
 	WontFixResolution string         `json:"wont_fix_resolution,omitempty" yaml:"wont_fix_resolution,omitempty"`
 	ReopenDuration    model.Duration `json:"reopen_duration,omitempty" yaml:"reopen_duration,omitempty"`
+	// Names of statuses that mark an issue as finished even though their category is not "done".
+	// Issues in these statuses are excluded from the search for an existing issue.
+	IgnoreStatuses []string `json:"ignore_statuses,omitempty" yaml:"ignore_statuses,omitempty"`
 
 	// Store the group key identifier in a custom field instead of a label.
 	DedupKeyFieldName string         `json:"dedup_key_field,omitempty" yaml:"dedup_key_field,omitempty"`
@@ -95,6 +99,12 @@ func NewConfig(jsonData json.RawMessage, decryptFn receivers.DecryptFunc) (Confi
 		}
 		if !matched {
 			return Config{}, errors.New("dedup_key_field must match the format [0-9]+")
+		}
+	}
+
+	for _, status := range settings.IgnoreStatuses {
+		if strings.TrimSpace(status) == "" {
+			return Config{}, errors.New("ignore_statuses must not contain empty values")
 		}
 	}
 
@@ -249,6 +259,14 @@ var Schema = schema.NewIntegrationSchemaVersion(schema.IntegrationSchemaVersion{
 			InputType:    schema.InputTypeText,
 			Placeholder:  "",
 			PropertyName: "wont_fix_resolution",
+			Required:     false,
+		},
+		{
+			Label:        "Ignore Statuses",
+			Description:  `Names of statuses that mark an issue as finished even though their category is not "done". Issues in these statuses are not updated, and a firing alert creates a new issue instead.`,
+			Element:      schema.ElementStringArray,
+			Placeholder:  "",
+			PropertyName: "ignore_statuses",
 			Required:     false,
 		},
 		{

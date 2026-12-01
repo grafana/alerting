@@ -13,6 +13,7 @@ const FullValidConfigForTesting = `{
 	"resolve_transition": 	"Test Resolve Transition",
 	"wont_fix_resolution":	"Test Won't Fix Resolution",
 	"reopen_duration":    	"1m",
+	"ignore_statuses":    	["Test Ignored Status", "Test Ignored Status 2"],
 	"dedup_key_field":    	"10000",
 	"fields": {
 		"test-field": "test-value"
