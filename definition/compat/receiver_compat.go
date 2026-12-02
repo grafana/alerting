@@ -310,6 +310,7 @@ func UpstreamReceiverToDefinitionReceiver(r config.Receiver) Receiver {
 			Expire:         pushover_v0mimir1.FractionalDuration(c.Expire),
 			TTL:            pushover_v0mimir1.FractionalDuration(c.TTL),
 			HTML:           c.HTML,
+			Monospace:      c.Monospace,
 		})
 	}
 
@@ -398,9 +399,10 @@ func UpstreamReceiverToDefinitionReceiver(r config.Receiver) Receiver {
 			NotifierConfig:    receivers.NotifierConfig(c.NotifierConfig),
 			HTTPConfig:        httpcfg.FromCommonHTTPClientConfig(c.HTTPConfig),
 			APIURL:            (*receivers.URL)(c.APIURL),
+			APIType:           c.APIType,
 			Project:           c.Project,
-			Summary:           c.Summary,
-			Description:       c.Description,
+			Summary:           jira_v0mimir1.JiraFieldConfig{Template: c.Summary.Template, EnableUpdate: c.Summary.EnableUpdate},
+			Description:       jira_v0mimir1.JiraFieldConfig{Template: c.Description.Template, EnableUpdate: c.Description.EnableUpdate},
 			Labels:            c.Labels,
 			Priority:          c.Priority,
 			IssueType:         c.IssueType,
@@ -556,8 +558,8 @@ func DefinitionReceiverToUpstreamReceiver(r Receiver) config.Receiver {
 		cfg := &config.PushoverConfig{
 			NotifierConfig: amcommoncfg.NotifierConfig(c.NotifierConfig),
 			HTTPConfig:     c.HTTPConfig.ToCommonHTTPClientConfig(),
-			UserKey:        config.Secret(c.UserKey),
-			Token:          config.Secret(c.Token),
+			UserKey:        commonconfig.Secret(c.UserKey),
+			Token:          commonconfig.Secret(c.Token),
 			Title:          c.Title,
 			Message:        c.Message,
 			URL:            c.URL,
@@ -566,6 +568,7 @@ func DefinitionReceiverToUpstreamReceiver(r Receiver) config.Receiver {
 			Sound:          c.Sound,
 			Priority:       c.Priority,
 			HTML:           c.HTML,
+			Monospace:      c.Monospace,
 		}
 		setConfigDuration(&cfg.Retry, c.Retry)
 		setConfigDuration(&cfg.Expire, c.Expire)
@@ -659,9 +662,10 @@ func DefinitionReceiverToUpstreamReceiver(r Receiver) config.Receiver {
 			NotifierConfig:    amcommoncfg.NotifierConfig(c.NotifierConfig),
 			HTTPConfig:        c.HTTPConfig.ToCommonHTTPClientConfig(),
 			APIURL:            (*amcommoncfg.URL)(c.APIURL),
+			APIType:           c.APIType,
 			Project:           c.Project,
-			Summary:           c.Summary,
-			Description:       c.Description,
+			Summary:           jira.JiraFieldConfig{Template: c.Summary.Template, EnableUpdate: c.Summary.EnableUpdate},
+			Description:       jira.JiraFieldConfig{Template: c.Description.Template, EnableUpdate: c.Description.EnableUpdate},
 			Labels:            c.Labels,
 			Priority:          c.Priority,
 			IssueType:         c.IssueType,
