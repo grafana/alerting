@@ -12,13 +12,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
-
 	"github.com/grafana/alerting/templates/email"
 
 	gomail "gopkg.in/mail.v2"
 )
+
+var errEmailDisabled = errors.New("email sending is disabled")
 
 type EmailSenderConfig struct {
 	AuthPassword   string
@@ -40,7 +39,7 @@ type EmailSenderConfig struct {
 	// If both UseBCC and SingleEmail are true, UseBCC is ignored
 	// and recipients are placed in the TO field.
 	UseBCC bool
-	// Disabled makes NewEmailSender return a sender that skips sending.
+	// Disabled makes NewEmailSender return a sender that fails every send.
 	Disabled bool
 }
 
@@ -50,10 +49,9 @@ type defaultEmailSender struct {
 }
 
 // NewEmailSender takes a configuration and returns a new EmailSender.
-func NewEmailSender(cfg EmailSenderConfig, logger log.Logger) EmailSender {
+func NewEmailSender(cfg EmailSenderConfig) EmailSender {
 	if cfg.Disabled {
-		level.Debug(logger).Log("msg", "Email sending is disabled, using a noop sender")
-		return noopEmailSender{logger: logger}
+		return disabledEmailSender{}
 	}
 	return &defaultEmailSender{
 		cfg: cfg,
@@ -63,15 +61,12 @@ func NewEmailSender(cfg EmailSenderConfig, logger log.Logger) EmailSender {
 	}
 }
 
-// noopEmailSender skips sending.
-type noopEmailSender struct {
-	logger log.Logger
-}
+// disabledEmailSender fails every send.
+type disabledEmailSender struct{}
 
 // SendEmail implements the EmailSender interface.
-func (s noopEmailSender) SendEmail(context.Context, *SendEmailSettings) error {
-	level.Warn(s.logger).Log("msg", "Email sending is disabled, skipping email")
-	return nil
+func (disabledEmailSender) SendEmail(context.Context, *SendEmailSettings) error {
+	return errEmailDisabled
 }
 
 // Message representats an email message.
