@@ -25,11 +25,24 @@ type TestTemplatesConfigBodyParams struct {
 
 	// Kind of template to test. Default is Grafana
 	Kind templates.Kind
+
+	// SkipExternalURLCheck disables the warning for templates that put a slash right after ExternalURL.
+	SkipExternalURLCheck bool
 }
 
 type TestTemplatesResults struct {
 	Results []TestTemplatesResult      `json:"results"`
 	Errors  []TestTemplatesErrorResult `json:"errors"`
+	// Warnings are non-fatal. A warned template still renders and appears in Results.
+	Warnings []TestTemplatesWarning `json:"warnings"`
+}
+
+type TestTemplatesWarning struct {
+	// Name of the template definition the warning applies to.
+	Name string `json:"name"`
+
+	// Message describes the problem and how to fix it.
+	Message string `json:"message"`
 }
 
 type TestTemplatesResult struct {

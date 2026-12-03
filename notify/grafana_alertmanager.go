@@ -765,6 +765,19 @@ func TestTemplate(ctx context.Context, c TestTemplatesConfigBodyParams, tmplsFac
 		}
 	}
 
+	if !c.SkipExternalURLCheck {
+		findings, err := templates.CheckExternalURLDoubleSlash(tmplsFactory, tc)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range findings {
+			results.Warnings = append(results.Warnings, TestTemplatesWarning{
+				Name:    f.Name,
+				Message: templates.ExternalURLWarningMessage(),
+			})
+		}
+	}
+
 	return &results, nil
 }
 
