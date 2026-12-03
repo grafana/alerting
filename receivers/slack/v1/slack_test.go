@@ -364,6 +364,53 @@ func TestNotify_IncomingWebhook(t *testing.T) {
 	}
 }
 
+func TestNotify_SlackMentionTemplates(t *testing.T) {
+	tests := []struct {
+		name    string
+		config  json.RawMessage
+		pretext string
+	}{
+		{
+			name:   "omit pretext for rendered empty mentions",
+			config: json.RawMessage(`{"url":"https://example.com/hooks/xxxx","mentionGroups":"{{- /* empty */ -}}","mentionUsers":"{{ \" \" }}"}`),
+		},
+		{
+			name:    "keep nonempty mentions and their category spacing",
+			config:  json.RawMessage(`{"url":"https://example.com/hooks/xxxx","mentionChannel":"here","mentionGroups":"G1,{{- /* empty */ -}},{{ \"G2\" }}","mentionUsers":"{{- /* empty */ -}},U1"}`),
+			pretext: "<!here|here> <!subteam^G1><!subteam^G2> <@U1>",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			settings, err := NewConfig(test.config, func(_, fallback string) (string, bool) { return fallback, true })
+			require.NoError(t, err)
+			notifier, recorder, err := setupSlackForTests(t, settings)
+			require.NoError(t, err)
+
+			ctx := notify.WithGroupKey(context.Background(), "alertname")
+			ctx = notify.WithGroupLabels(ctx, model.LabelSet{"alertname": ""})
+			ok, err := notifier.Notify(ctx, &types.Alert{Alert: model.Alert{Labels: model.LabelSet{"alertname": "alert1"}}})
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Len(t, recorder.messageRequest, 1)
+
+			var payload struct {
+				Attachments []map[string]json.RawMessage `json:"attachments"`
+			}
+			require.NoError(t, json.NewDecoder(recorder.messageRequest[0].Body).Decode(&payload))
+			require.Len(t, payload.Attachments, 1)
+			attachment := payload.Attachments[0]
+			if test.pretext == "" {
+				assert.NotContains(t, attachment, "pretext")
+				assert.NotContains(t, attachment, "mrkdwn_in")
+				return
+			}
+			assert.JSONEq(t, fmt.Sprintf("%q", test.pretext), string(attachment["pretext"]))
+			assert.JSONEq(t, `["pretext"]`, string(attachment["mrkdwn_in"]))
+		})
+	}
+}
+
 func TestNotify_PostMessage(t *testing.T) {
 	tests := []struct {
 		name            string
