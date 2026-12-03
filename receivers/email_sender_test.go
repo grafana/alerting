@@ -323,7 +323,7 @@ func TestSend(t *testing.T) {
 func TestEmailSenderDisabled(t *testing.T) {
 	sender := NewEmailSender(EmailSenderConfig{Disabled: true})
 	err := sender.SendEmail(context.Background(), &SendEmailSettings{To: []string{"a@example.com"}})
-	require.ErrorIs(t, err, ErrEmailDisabled)
+	require.ErrorIs(t, err, errEmailDisabled)
 }
 
 func makeMsg(single bool, addrs ...string) *Message {

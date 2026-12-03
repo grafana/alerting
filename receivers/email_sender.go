@@ -17,8 +17,7 @@ import (
 	gomail "gopkg.in/mail.v2"
 )
 
-// ErrEmailDisabled is returned when sending an email while email sending is disabled.
-var ErrEmailDisabled = errors.New("email sending is disabled")
+var errEmailDisabled = errors.New("email sending is disabled")
 
 type EmailSenderConfig struct {
 	AuthPassword   string
@@ -40,7 +39,7 @@ type EmailSenderConfig struct {
 	// If both UseBCC and SingleEmail are true, UseBCC is ignored
 	// and recipients are placed in the TO field.
 	UseBCC bool
-	// Disabled makes SendEmail return ErrEmailDisabled.
+	// Disabled makes NewEmailSender return a sender that fails every send.
 	Disabled bool
 }
 
@@ -51,12 +50,23 @@ type defaultEmailSender struct {
 
 // NewEmailSender takes a configuration and returns a new EmailSender.
 func NewEmailSender(cfg EmailSenderConfig) EmailSender {
+	if cfg.Disabled {
+		return disabledEmailSender{}
+	}
 	return &defaultEmailSender{
 		cfg: cfg,
 		dialFn: func(s *defaultEmailSender) (gomail.SendCloser, error) {
 			return s.dial()
 		},
 	}
+}
+
+// disabledEmailSender fails every send.
+type disabledEmailSender struct{}
+
+// SendEmail implements the EmailSender interface.
+func (disabledEmailSender) SendEmail(context.Context, *SendEmailSettings) error {
+	return errEmailDisabled
 }
 
 // Message representats an email message.
@@ -73,9 +83,6 @@ type Message struct {
 
 // SendEmail implements the EmailSender interface.
 func (s *defaultEmailSender) SendEmail(_ context.Context, cmd *SendEmailSettings) error {
-	if s.cfg.Disabled {
-		return ErrEmailDisabled
-	}
 	message, err := s.buildEmailMessage(cmd)
 	if err != nil {
 		return err
