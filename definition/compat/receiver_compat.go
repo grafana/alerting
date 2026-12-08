@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"time"
 
 	"github.com/prometheus/alertmanager/config"
 	amcommoncfg "github.com/prometheus/alertmanager/config/common"
@@ -16,6 +17,7 @@ import (
 	"github.com/prometheus/alertmanager/notify/telegram"
 	"github.com/prometheus/alertmanager/notify/webhook"
 	commonconfig "github.com/prometheus/common/config"
+	"github.com/prometheus/common/model"
 
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
 	"github.com/grafana/alerting/receivers"
@@ -191,6 +193,8 @@ func UpstreamReceiverToDefinitionReceiver(r config.Receiver) Receiver {
 	}
 
 	for _, c := range r.PagerdutyConfigs {
+		// Preserve unsupported keys for validation instead of dropping data in this converter.
+		details, _ := pagerduty_v0mimir1.NormalizeYAMLDetails(c.Details)
 		def.PagerdutyConfigs = append(def.PagerdutyConfigs, &pagerduty_v0mimir1.Config{
 			NotifierConfig: receivers.NotifierConfig(c.NotifierConfig),
 			HTTPConfig:     httpcfg.FromCommonHTTPClientConfig(c.HTTPConfig),
@@ -200,7 +204,7 @@ func UpstreamReceiverToDefinitionReceiver(r config.Receiver) Receiver {
 			Client:         c.Client,
 			ClientURL:      c.ClientURL,
 			Description:    c.Description,
-			Details:        c.Details,
+			Details:        details,
 			Images:         pagerdutyImagesToLocal(c.Images),
 			Links:          pagerdutyLinksToLocal(c.Links),
 			Source:         c.Source,
@@ -208,6 +212,7 @@ func UpstreamReceiverToDefinitionReceiver(r config.Receiver) Receiver {
 			Class:          c.Class,
 			Component:      c.Component,
 			Group:          c.Group,
+			Timeout:        model.Duration(max(c.Timeout, 0)),
 		})
 	}
 
@@ -468,6 +473,7 @@ func DefinitionReceiverToUpstreamReceiver(r Receiver) config.Receiver {
 			Class:          c.Class,
 			Component:      c.Component,
 			Group:          c.Group,
+			Timeout:        time.Duration(c.Timeout),
 		})
 	}
 

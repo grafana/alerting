@@ -2,15 +2,25 @@ package compat_test
 
 import (
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+	"github.com/prometheus/alertmanager/config"
 	"github.com/stretchr/testify/require"
+	yamlv3 "go.yaml.in/yaml/v3"
 	"gopkg.in/yaml.v2"
 
 	"github.com/grafana/alerting/definition/compat"
+	"github.com/grafana/alerting/notify"
 	"github.com/grafana/alerting/notify/notifytest"
 	jira_v0mimir1 "github.com/grafana/alerting/receivers/jira/v0mimir1"
+	pagerduty_v0mimir1 "github.com/grafana/alerting/receivers/pagerduty/v0mimir1"
 	pushover_v0mimir1 "github.com/grafana/alerting/receivers/pushover/v0mimir1"
+	receiversTesting "github.com/grafana/alerting/receivers/testing"
 )
 
 func TestRoundTrip_DefinitionToUpstreamToDefinition(t *testing.T) {
@@ -21,6 +31,111 @@ func TestRoundTrip_DefinitionToUpstreamToDefinition(t *testing.T) {
 	roundTripped := compat.UpstreamReceiverToDefinitionReceiver(upstream)
 
 	require.Equal(t, original, roundTripped)
+}
+
+func TestPagerDutyCompatGrafanaImport(t *testing.T) {
+	const input = `
+global:
+  pagerduty_url: https://example.org/pagerduty
+  http_config:
+    follow_redirects: false
+    proxy_url: http://proxy.example.org
+route:
+  receiver: pagerduty
+receivers:
+  - name: pagerduty
+    pagerduty_configs:
+      - routing_key: test
+        timeout: 1200ms
+        details:
+          flat: ''
+          id: 18446744073709551615
+          nested:
+            blank: ''
+            missing: null
+            list: [true, 9007199254740993, '', null, {blank: '', missing: null, __id: user-value}]
+`
+	// Grafana's strict extra config decoder uses YAML v3, not config.Load's v2 decoder.
+	var upstream config.Config
+	decoder := yamlv3.NewDecoder(strings.NewReader(input))
+	decoder.KnownFields(true)
+	require.NoError(t, decoder.Decode(&upstream))
+	require.Len(t, upstream.Receivers, 1)
+	original := upstream.Receivers[0]
+	local := compat.UpstreamReceiverToDefinitionReceiver(original)
+
+	// Grafana compares the upstream receivers before it serializes settings.
+	roundTripped := compat.DefinitionReceiverToUpstreamReceiver(local)
+	require.Empty(t, cmp.Diff(original, roundTripped,
+		cmp.Exporter(func(reflect.Type) bool { return true }), cmpopts.EquateEmpty()))
+
+	const expectedDetails = `{
+		"flat":"",
+		"id":18446744073709551615,
+		"nested":{"blank":"","missing":null,"list":[true,9007199254740993,"",null,{"blank":"","missing":null,"__id":"user-value"}]},
+		"firing":"{{ .Alerts.Firing | toJson }}",
+		"resolved":"{{ .Alerts.Resolved | toJson }}",
+		"num_firing":"{{ .Alerts.Firing | len }}",
+		"num_resolved":"{{ .Alerts.Resolved | len }}"
+	}`
+
+	// The API settings must preserve the imported values before any UI processing.
+	require.NoError(t, local.Validate())
+	apiReceiver, err := notify.PostableMimirReceiverToPostableGrafanaReceiver(local)
+	require.NoError(t, err)
+	require.Len(t, apiReceiver.GrafanaManagedReceivers, 1)
+	settings := apiReceiver.GrafanaManagedReceivers[0].Settings
+	var wire struct {
+		RoutingKey string          `json:"routing_key"`
+		Timeout    string          `json:"timeout"`
+		Details    json.RawMessage `json:"details"`
+	}
+	require.NoError(t, json.Unmarshal(settings, &wire))
+	require.Equal(t, "test", wire.RoutingKey)
+	require.Equal(t, "1s200ms", wire.Timeout)
+	require.JSONEq(t, expectedDetails, string(wire.Details))
+	require.Contains(t, string(wire.Details), `[true,9007199254740993,`)
+	require.Contains(t, string(wire.Details), `"id":18446744073709551615`)
+}
+
+func TestPagerDutyCompatConvertsStoredDetailsNumbers(t *testing.T) {
+	const settings = `{
+		"url":"https://example.org","routing_key":"test",
+		"details":{"nested":{"items":[123,9007199254740993,18446744073709551615,0.123456789012345678901,1e400,null,""]}}
+	}`
+	cfg, err := pagerduty_v0mimir1.NewConfig(json.RawMessage(settings), receiversTesting.DecryptForTesting(nil))
+	require.NoError(t, err)
+
+	converted := compat.DefinitionReceiverToUpstreamReceiver(compat.Receiver{PagerdutyConfigs: []*pagerduty_v0mimir1.Config{&cfg}})
+	require.Len(t, converted.PagerdutyConfigs, 1)
+	upstream := converted.PagerdutyConfigs[0]
+	encoded, err := json.Marshal(upstream.Details["nested"])
+	require.NoError(t, err)
+	require.Equal(t, `{"items":[123,9007199254740993,18446744073709551615,0.12345678901234568,"1e400",null,""]}`, string(encoded))
+}
+
+func TestPagerDutyCompatTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		yamlValue string
+		upstream  time.Duration
+		converted time.Duration
+	}{
+		{name: "negative maps to zero", yamlValue: "-1s", upstream: -time.Second},
+		{name: "positive keeps sub-millisecond precision", yamlValue: "250µs", upstream: 250 * time.Microsecond, converted: 250 * time.Microsecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var original config.Receiver
+			input := "name: pagerduty\npagerduty_configs:\n  - routing_key: test\n    timeout: " + tc.yamlValue + "\n"
+			require.NoError(t, yamlv3.Unmarshal([]byte(input), &original))
+			require.Equal(t, tc.upstream, original.PagerdutyConfigs[0].Timeout)
+
+			local := compat.UpstreamReceiverToDefinitionReceiver(original)
+			require.Equal(t, tc.converted, time.Duration(local.PagerdutyConfigs[0].Timeout))
+			reversed := compat.DefinitionReceiverToUpstreamReceiver(local)
+			require.Equal(t, tc.converted, reversed.PagerdutyConfigs[0].Timeout)
+		})
+	}
 }
 
 func TestPushoverCompatPreservesFormattingAndRedactsCredentials(t *testing.T) {

@@ -15,9 +15,12 @@
 package v0mimir1
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/prometheus/common/model"
 
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
 	"github.com/grafana/alerting/receivers"
@@ -30,7 +33,7 @@ const (
 )
 
 // DefaultPagerdutyDetails defines the default values for PagerDuty details.
-var DefaultPagerdutyDetails = map[string]string{
+var DefaultPagerdutyDetails = map[string]any{
 	"firing":       `{{ template "pagerduty.default.instances" .Alerts.Firing }}`,
 	"resolved":     `{{ template "pagerduty.default.instances" .Alerts.Resolved }}`,
 	"num_firing":   `{{ .Alerts.Firing | len }}`,
@@ -53,24 +56,27 @@ type Config struct {
 
 	HTTPConfig *httpcfg.HTTPClientConfig `yaml:"http_config,omitempty" json:"http_config,omitempty"`
 
-	ServiceKey  receivers.Secret  `yaml:"service_key,omitempty" json:"service_key,omitempty"`
-	RoutingKey  receivers.Secret  `yaml:"routing_key,omitempty" json:"routing_key,omitempty"`
-	URL         *receivers.URL    `yaml:"url,omitempty" json:"url,omitempty"`
-	Client      string            `yaml:"client,omitempty" json:"client,omitempty"`
-	ClientURL   string            `yaml:"client_url,omitempty" json:"client_url,omitempty"`
-	Description string            `yaml:"description,omitempty" json:"description,omitempty"`
-	Details     map[string]string `yaml:"details,omitempty" json:"details,omitempty"`
-	Images      []PagerdutyImage  `yaml:"images,omitempty" json:"images,omitempty"`
-	Links       []PagerdutyLink   `yaml:"links,omitempty" json:"links,omitempty"`
-	Source      string            `yaml:"source,omitempty" json:"source,omitempty"`
-	Severity    string            `yaml:"severity,omitempty" json:"severity,omitempty"`
-	Class       string            `yaml:"class,omitempty" json:"class,omitempty"`
-	Component   string            `yaml:"component,omitempty" json:"component,omitempty"`
-	Group       string            `yaml:"group,omitempty" json:"group,omitempty"`
+	ServiceKey  receivers.Secret `yaml:"service_key,omitempty" json:"service_key,omitempty"`
+	RoutingKey  receivers.Secret `yaml:"routing_key,omitempty" json:"routing_key,omitempty"`
+	URL         *receivers.URL   `yaml:"url,omitempty" json:"url,omitempty"`
+	Client      string           `yaml:"client,omitempty" json:"client,omitempty"`
+	ClientURL   string           `yaml:"client_url,omitempty" json:"client_url,omitempty"`
+	Description string           `yaml:"description,omitempty" json:"description,omitempty"`
+	Details     map[string]any   `yaml:"details,omitempty" json:"details,omitempty"`
+	Images      []PagerdutyImage `yaml:"images,omitempty" json:"images,omitempty"`
+	Links       []PagerdutyLink  `yaml:"links,omitempty" json:"links,omitempty"`
+	Source      string           `yaml:"source,omitempty" json:"source,omitempty"`
+	Severity    string           `yaml:"severity,omitempty" json:"severity,omitempty"`
+	Class       string           `yaml:"class,omitempty" json:"class,omitempty"`
+	Component   string           `yaml:"component,omitempty" json:"component,omitempty"`
+	Group       string           `yaml:"group,omitempty" json:"group,omitempty"`
+	// Timeout is the maximum time allowed to invoke the pagerduty. Setting this to 0
+	// does not impose a timeout.
+	Timeout model.Duration `yaml:"timeout" json:"timeout,omitempty"`
 }
 
 // UnmarshalYAML implements the yaml.Unmarshaler interface.
-func (c *Config) UnmarshalYAML(unmarshal func(interface{}) error) error {
+func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
 	*c = DefaultConfig
 	type plain Config
 	if err := unmarshal((*plain)(c)); err != nil {
@@ -79,8 +85,13 @@ func (c *Config) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	if err := c.validate(); err != nil {
 		return err
 	}
+	details, err := NormalizeYAMLDetails(c.Details)
+	if err != nil {
+		return err
+	}
+	c.Details = details
 	if c.Details == nil {
-		c.Details = make(map[string]string)
+		c.Details = make(map[string]any)
 	}
 	if c.Source == "" {
 		c.Source = c.Client
@@ -96,10 +107,21 @@ func (c *Config) UnmarshalYAML(unmarshal func(interface{}) error) error {
 // NewConfig creates a Config from raw JSON and a decrypt function for secure fields.
 func NewConfig(jsonData json.RawMessage, decrypt receivers.DecryptFunc) (Config, error) {
 	settings := DefaultConfig
-	var err error
-	if err := json.Unmarshal(jsonData, &settings); err != nil {
+	// Decode accepts a stream. Check the whole input first and keep the same
+	// syntax errors as json.Unmarshal, including errors for trailing input.
+	if !json.Valid(jsonData) {
+		return Config{}, fmt.Errorf("failed to unmarshal settings: %w", json.Unmarshal(jsonData, &settings))
+	}
+	dec := json.NewDecoder(bytes.NewReader(jsonData))
+	// By default, decoding into any uses float64 and can round large detail
+	// integers before normalizeJSONDetailNumbers can read them exactly.
+	dec.UseNumber()
+	if err := dec.Decode(&settings); err != nil {
 		return Config{}, fmt.Errorf("failed to unmarshal settings: %w", err)
 	}
+	// The stored settings load is the only path that decodes json.Number.
+	normalizeJSONDetailNumbers(settings.Details)
+	var err error
 	if decrypted, ok := decrypt.DecryptSecret("routing_key"); ok {
 		settings.RoutingKey = decrypted
 	}
@@ -112,7 +134,7 @@ func NewConfig(jsonData json.RawMessage, decrypt receivers.DecryptFunc) (Config,
 	}
 	// Apply the same normalization as UnmarshalYAML.
 	if settings.Details == nil {
-		settings.Details = make(map[string]string)
+		settings.Details = make(map[string]any)
 	}
 	if settings.Source == "" {
 		settings.Source = settings.Client
@@ -134,6 +156,9 @@ func (c *Config) Validate() error {
 	}
 	if c.URL == nil {
 		return errors.New("missing url in PagerDuty config")
+	}
+	if _, err := NormalizeYAMLDetails(c.Details); err != nil {
+		return err
 	}
 	if c.HTTPConfig != nil {
 		if err := c.HTTPConfig.Validate(); err != nil {
@@ -206,7 +231,7 @@ var Schema = schema.NewIntegrationSchemaVersion(schema.IntegrationSchemaVersion{
 		},
 		{
 			Label:        "Details",
-			Description:  "A set of arbitrary key/value pairs that provide further detail about the incident.",
+			Description:  "Additional incident details. Use the API or import to set nested values. The editor does not support editing nested values.",
 			Element:      schema.ElementTypeKeyValueMap,
 			PropertyName: "details",
 		},
@@ -291,6 +316,14 @@ var Schema = schema.NewIntegrationSchemaVersion(schema.IntegrationSchemaVersion{
 			Element:      schema.ElementTypeInput,
 			InputType:    schema.InputTypeText,
 			PropertyName: "group",
+		},
+		{
+			Label:        "Timeout",
+			Description:  "The maximum time to wait for a PagerDuty request. Use 0s for no additional timeout.",
+			Placeholder:  "Use duration format, for example: 1s200ms, 100ms",
+			Element:      schema.ElementTypeInput,
+			InputType:    schema.InputTypeText,
+			PropertyName: "timeout",
 		},
 		httpcfg.V0HttpConfigOption(),
 	},
