@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-kit/log"
@@ -31,10 +32,12 @@ import (
 
 	"github.com/prometheus/alertmanager/notify"
 	"github.com/prometheus/alertmanager/notify/test"
+	"github.com/prometheus/alertmanager/template"
 	"github.com/prometheus/alertmanager/types"
 
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
 	"github.com/grafana/alerting/receivers"
+	receiversTesting "github.com/grafana/alerting/receivers/testing"
 )
 
 func TestPagerDutyRetryV1(t *testing.T) {
@@ -147,7 +150,32 @@ func TestPagerDutyTemplating(t *testing.T) {
 						Text: "{{ .Status }}",
 					},
 				},
-				Details: map[string]string{
+				Details: map[string]any{
+					"firing":       `{{ .Alerts.Firing | toJson }}`,
+					"resolved":     `{{ .Alerts.Resolved | toJson }}`,
+					"num_firing":   `{{ .Alerts.Firing | len }}`,
+					"num_resolved": `{{ .Alerts.Resolved | len }}`,
+				},
+			},
+		},
+		{
+			title: "full-blown legacy message",
+			cfg: &Config{
+				RoutingKey: receivers.Secret("01234567890123456789012345678901"),
+				Images: []PagerdutyImage{
+					{
+						Src:  "{{ .Status }}",
+						Alt:  "{{ .Status }}",
+						Href: "{{ .Status }}",
+					},
+				},
+				Links: []PagerdutyLink{
+					{
+						Href: "{{ .Status }}",
+						Text: "{{ .Status }}",
+					},
+				},
+				Details: map[string]any{
 					"firing":       `{{ template "pagerduty.default.instances" .Alerts.Firing }}`,
 					"resolved":     `{{ template "pagerduty.default.instances" .Alerts.Resolved }}`,
 					"num_firing":   `{{ .Alerts.Firing | len }}`,
@@ -156,17 +184,51 @@ func TestPagerDutyTemplating(t *testing.T) {
 			},
 		},
 		{
+			title: "nested details",
+			cfg: &Config{
+				RoutingKey: receivers.Secret("01234567890123456789012345678901"),
+				Details: map[string]any{
+					"a": map[string]any{
+						"b": map[string]any{
+							"c": map[string]any{
+								"firing":       `{{ .Alerts.Firing | toJson }}`,
+								"resolved":     `{{ .Alerts.Resolved | toJson }}`,
+								"num_firing":   `{{ .Alerts.Firing | len }}`,
+								"num_resolved": `{{ .Alerts.Resolved | len }}`,
+							},
+						},
+					},
+				},
+			},
+		},
+		{
+			title: "nested details with template error",
+			cfg: &Config{
+				RoutingKey: receivers.Secret("01234567890123456789012345678901"),
+				Details: map[string]any{
+					"a": map[string]any{
+						"b": map[string]any{
+							"c": map[string]any{
+								"firing": `{{ template "pagerduty.default.instances" .Alerts.Firing`,
+							},
+						},
+					},
+				},
+			},
+			errMsg: "failed to render details: template: :1: unclosed action",
+		},
+		{
 			title: "details with templating errors",
 			cfg: &Config{
 				RoutingKey: receivers.Secret("01234567890123456789012345678901"),
-				Details: map[string]string{
-					"firing":       `{{ template "pagerduty.default.instances" .Alerts.Firing`,
-					"resolved":     `{{ template "pagerduty.default.instances" .Alerts.Resolved }}`,
+				Details: map[string]any{
+					"firing":       `{{ .Alerts.Firing | toJson`,
+					"resolved":     `{{ .Alerts.Resolved | toJson }}`,
 					"num_firing":   `{{ .Alerts.Firing | len }}`,
 					"num_resolved": `{{ .Alerts.Resolved | len }}`,
 				},
 			},
-			errMsg: "failed to template",
+			errMsg: "failed to render details: template: :1: unclosed action",
 		},
 		{
 			title: "v2 message with templating errors",
@@ -208,7 +270,7 @@ func TestPagerDutyTemplating(t *testing.T) {
 				pd.apiV1 = u.String()
 			}
 
-			ctx := context.Background()
+			ctx := t.Context()
 			ctx = notify.WithGroupKey(ctx, "1")
 
 			ok, err := pd.Notify(ctx, []*types.Alert{
@@ -274,7 +336,7 @@ func TestErrDetails(t *testing.T) {
 }
 
 func TestEventSizeEnforcement(t *testing.T) {
-	bigDetails := map[string]string{
+	bigDetails := map[string]any{
 		"firing": strings.Repeat("a", 513000),
 	}
 
@@ -443,4 +505,380 @@ func TestPagerDutyEmptySrcHref(t *testing.T) {
 		},
 	}...)
 	require.NoError(t, err)
+}
+
+func TestPagerDutyTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		timeout model.Duration
+		want    string
+	}{
+		{name: "request completes before configured timeout", timeout: model.Duration(80 * time.Millisecond)},
+		{name: "configured timeout expires first", timeout: model.Duration(80 * time.Millisecond), want: "configured pagerduty timeout reached (80ms)"},
+		{name: "parent deadline expires first", timeout: model.Duration(time.Second), want: "context deadline exceeded"},
+		{name: "zero uses parent deadline", want: "context deadline exceeded"},
+		{name: "negative in-memory duration uses parent deadline", timeout: model.Duration(-time.Second), want: "context deadline exceeded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cfg := Config{
+					URL:        receivers.MustParseURL("https://example.org"),
+					RoutingKey: "test",
+					Timeout:    tc.timeout,
+				}
+				pd, err := New(&cfg, test.CreateTmpl(t), log.NewNopLogger())
+				require.NoError(t, err)
+				pd.client.Transport = pagerDutyRoundTripper(func(req *http.Request) (*http.Response, error) {
+					defer req.Body.Close()
+					if tc.want == "" {
+						return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+					}
+					<-req.Context().Done()
+					return nil, req.Context().Err()
+				})
+				ctx, cancel := context.WithTimeout(notify.WithGroupKey(t.Context(), "1"), 120*time.Millisecond)
+				defer cancel()
+				retry, err := pd.Notify(ctx)
+				if tc.want == "" {
+					require.NoError(t, err)
+					require.False(t, retry)
+					return
+				}
+				require.True(t, retry)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.ErrorContains(t, err, tc.want)
+				if tc.want == "context deadline exceeded" {
+					require.NotContains(t, err.Error(), "configured pagerduty timeout reached")
+				}
+			})
+		})
+	}
+}
+
+type pagerDutyRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f pagerDutyRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestPagerDutyDetailsOnWire(t *testing.T) {
+	for _, version := range []string{"v1", "v2"} {
+		t.Run(version, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				key := "routing_key"
+				if version == "v1" {
+					key = "service_key"
+				}
+				settings := json.RawMessage(`{
+					"url":"https://example.org","` + key + `":"test",
+					"details":{"nested":{"list":["{{ .Status }}",123,true,null,"",9007199254740993,18446744073709551615,0.123456789012345678901,1e400]}}
+				}`)
+				cfg, err := NewConfig(settings, receiversTesting.DecryptForTesting(nil))
+				require.NoError(t, err)
+				pd, err := New(&cfg, test.CreateTmpl(t), log.NewNopLogger())
+				require.NoError(t, err)
+				var body struct {
+					Details map[string]json.RawMessage `json:"details"`
+					Payload struct {
+						CustomDetails map[string]json.RawMessage `json:"custom_details"`
+					} `json:"payload"`
+				}
+				pd.client.Transport = pagerDutyRoundTripper(func(req *http.Request) (*http.Response, error) {
+					defer req.Body.Close()
+					if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+						return nil, err
+					}
+					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+				})
+				ctx := notify.WithGroupKey(t.Context(), "1")
+				now := time.Now()
+				alert := &types.Alert{Alert: model.Alert{
+					Labels:      model.LabelSet{"alertname": "db:"},
+					Annotations: model.LabelSet{"summary": "leave this string:"},
+					StartsAt:    now.Add(-time.Minute),
+					EndsAt:      now.Add(time.Minute),
+				}}
+				_, err = pd.Notify(ctx, alert)
+				require.NoError(t, err)
+				details := body.Details
+				if version == "v2" {
+					details = body.Payload.CustomDetails
+				}
+				// The upstream renderer interprets an empty string as YAML null.
+				require.Equal(t, `{"list":["firing",123,true,null,null,9007199254740993,18446744073709551615,0.12345678901234568,"1e400"]}`, string(details["nested"]))
+				require.JSONEq(t, `1`, string(details["num_firing"]))
+				require.JSONEq(t, `0`, string(details["num_resolved"]))
+				require.JSONEq(t, `[]`, string(details["resolved"]))
+				var firing []struct {
+					Status      string            `json:"status"`
+					Labels      map[string]string `json:"labels"`
+					Annotations map[string]string `json:"annotations"`
+				}
+				require.NoError(t, json.Unmarshal(details["firing"], &firing))
+				require.Len(t, firing, 1)
+				require.Equal(t, "firing", firing[0].Status)
+				require.Equal(t, "db:", firing[0].Labels["alertname"])
+				require.Equal(t, "leave this string:", firing[0].Annotations["summary"])
+			})
+		})
+	}
+}
+
+func TestRenderDetails(t *testing.T) {
+	type args struct {
+		details map[string]any
+		data    *template.Data
+	}
+	tests := []struct {
+		name    string
+		args    args
+		want    map[string]any
+		wantErr bool
+	}{
+		{
+			name: "flat",
+			args: args{
+				details: map[string]any{
+					"a": "{{ .Status }}",
+					"b": "String",
+				},
+				data: &template.Data{
+					Status: "Flat",
+				},
+			},
+			want: map[string]any{
+				"a": "Flat",
+				"b": "String",
+			},
+			wantErr: false,
+		},
+		{
+			name: "flat error",
+			args: args{
+				details: map[string]any{
+					"a": "{{ .Status",
+				},
+				data: &template.Data{
+					Status: "Error",
+				},
+			},
+			want:    nil,
+			wantErr: true,
+		},
+		{
+			name: "nested",
+			args: args{
+				details: map[string]any{
+					"a": map[string]any{
+						"b": map[string]any{
+							"c": "{{ .Status }}",
+							"d": "String",
+						},
+					},
+				},
+				data: &template.Data{
+					Status: "Nested",
+				},
+			},
+			want: map[string]any{
+				"a": map[string]any{
+					"b": map[string]any{
+						"c": "Nested",
+						"d": "String",
+					},
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "nested error",
+			args: args{
+				details: map[string]any{
+					"a": map[string]any{
+						"b": map[string]any{
+							"c": "{{ .Status",
+						},
+					},
+				},
+				data: &template.Data{
+					Status: "Error",
+				},
+			},
+			want:    nil,
+			wantErr: true,
+		},
+		{
+			name: "alerts",
+			args: args{
+				details: map[string]any{
+					"alerts": map[string]any{
+						"firing":       "{{ .Alerts.Firing | toJson }}",
+						"resolved":     "{{ .Alerts.Resolved | toJson }}",
+						"num_firing":   "{{ len .Alerts.Firing }}",
+						"num_resolved": "{{ len .Alerts.Resolved }}",
+					},
+				},
+				data: &template.Data{
+					Alerts: template.Alerts{
+						{
+							Status: "firing",
+							Annotations: template.KV{
+								"annotation1": "value1",
+								"annotation2": "value2",
+							},
+							Labels: template.KV{
+								"alertname": "Firing1",
+								"label1":    "value1",
+								"label2":    "value2",
+							},
+							Fingerprint:  "fingerprint1",
+							GeneratorURL: "http://generator1",
+							StartsAt:     time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC),
+							EndsAt:       time.Date(2001, time.January, 1, 1, 0, 0, 0, time.UTC),
+						},
+						{
+							Status: "firing",
+							Annotations: template.KV{
+								"annotation1": "value1",
+								"annotation2": "value2",
+							},
+							Labels: template.KV{
+								"alertname": "Firing2",
+								"label1":    "value1",
+								"label2":    "value2",
+							},
+							Fingerprint:  "fingerprint2",
+							GeneratorURL: "http://generator2",
+							StartsAt:     time.Date(2002, time.January, 1, 0, 0, 0, 0, time.UTC),
+							EndsAt:       time.Date(2002, time.January, 1, 1, 0, 0, 0, time.UTC),
+						},
+						{
+							Status: "resolved",
+							Annotations: template.KV{
+								"annotation1": "value1",
+								"annotation2": "value2",
+							},
+							Labels: template.KV{
+								"alertname": "Resolved1",
+								"label1":    "value1",
+								"label2":    "value2",
+							},
+							Fingerprint:  "fingerprint3",
+							GeneratorURL: "http://generator3",
+							StartsAt:     time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC),
+							EndsAt:       time.Date(2001, time.January, 1, 1, 0, 0, 0, time.UTC),
+						},
+						{
+							Status: "resolved",
+							Annotations: template.KV{
+								"annotation1": "value1",
+								"annotation2": "value2",
+							},
+							Labels: template.KV{
+								"alertname": "Resolved2",
+								"label1":    "value1",
+								"label2":    "value2",
+							},
+							Fingerprint:  "fingerprint4",
+							GeneratorURL: "http://generator4",
+							StartsAt:     time.Date(2002, time.January, 1, 0, 0, 0, 0, time.UTC),
+							EndsAt:       time.Date(2002, time.January, 1, 1, 0, 0, 0, time.UTC),
+						},
+					},
+				},
+			},
+			want: map[string]any{
+				"alerts": map[string]any{
+					"firing": []any{
+						map[string]any{
+							"status": "firing",
+							"labels": map[string]any{
+								"alertname": "Firing1",
+								"label1":    "value1",
+								"label2":    "value2",
+							},
+							"annotations": map[string]any{
+								"annotation1": "value1",
+								"annotation2": "value2",
+							},
+							"startsAt":     time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339),
+							"endsAt":       time.Date(2001, time.January, 1, 1, 0, 0, 0, time.UTC).Format(time.RFC3339),
+							"fingerprint":  "fingerprint1",
+							"generatorURL": "http://generator1",
+						},
+						map[string]any{
+							"status": "firing",
+							"labels": map[string]any{
+								"alertname": "Firing2",
+								"label1":    "value1",
+								"label2":    "value2",
+							},
+							"annotations": map[string]any{
+								"annotation1": "value1",
+								"annotation2": "value2",
+							},
+							"startsAt":     time.Date(2002, time.January, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339),
+							"endsAt":       time.Date(2002, time.January, 1, 1, 0, 0, 0, time.UTC).Format(time.RFC3339),
+							"fingerprint":  "fingerprint2",
+							"generatorURL": "http://generator2",
+						},
+					},
+					"resolved": []any{
+						map[string]any{
+							"status": "resolved",
+							"labels": map[string]any{
+								"alertname": "Resolved1",
+								"label1":    "value1",
+								"label2":    "value2",
+							},
+							"annotations": map[string]any{
+								"annotation1": "value1",
+								"annotation2": "value2",
+							},
+							"startsAt":     time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339),
+							"endsAt":       time.Date(2001, time.January, 1, 1, 0, 0, 0, time.UTC).Format(time.RFC3339),
+							"fingerprint":  "fingerprint3",
+							"generatorURL": "http://generator3",
+						},
+						map[string]any{
+							"status": "resolved",
+							"labels": map[string]any{
+								"alertname": "Resolved2",
+								"label1":    "value1",
+								"label2":    "value2",
+							},
+							"annotations": map[string]any{
+								"annotation1": "value1",
+								"annotation2": "value2",
+							},
+							"startsAt":     time.Date(2002, time.January, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339),
+							"endsAt":       time.Date(2002, time.January, 1, 1, 0, 0, 0, time.UTC).Format(time.RFC3339),
+							"fingerprint":  "fingerprint4",
+							"generatorURL": "http://generator4",
+						},
+					},
+					"num_firing":   2,
+					"num_resolved": 2,
+				},
+			},
+			wantErr: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			n := &Notifier{
+				conf: &Config{
+					Details: tt.args.details,
+				},
+				tmpl: test.CreateTmpl(t),
+			}
+			got, err := n.renderDetails(tt.args.data)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("renderDetails() error = %v, wantErr %v", err, tt.wantErr)
+				return
+			}
+			require.Equal(t, tt.want, got)
+		})
+	}
 }

@@ -34,8 +34,8 @@ const (
 
 // DefaultPagerdutyDetails defines the default values for PagerDuty details.
 var DefaultPagerdutyDetails = map[string]any{
-	"firing":       `{{ template "pagerduty.default.instances" .Alerts.Firing }}`,
-	"resolved":     `{{ template "pagerduty.default.instances" .Alerts.Resolved }}`,
+	"firing":       `{{ .Alerts.Firing | toJson }}`,
+	"resolved":     `{{ .Alerts.Resolved | toJson }}`,
 	"num_firing":   `{{ .Alerts.Firing | len }}`,
 	"num_resolved": `{{ .Alerts.Resolved | len }}`,
 }

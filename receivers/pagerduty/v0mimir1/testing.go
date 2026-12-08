@@ -44,7 +44,7 @@ func GetFullValidConfig() Config {
 	cfg.Client = "Custom Client"
 	cfg.ClientURL = "http://client.example.com"
 	cfg.Description = "Custom Description"
-	cfg.Details = map[string]string{
+	cfg.Details = map[string]any{
 		"firing":       DefaultPagerdutyDetails["firing"],
 		"resolved":     DefaultPagerdutyDetails["resolved"],
 		"num_firing":   DefaultPagerdutyDetails["num_firing"],
