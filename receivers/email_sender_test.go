@@ -2,6 +2,7 @@ package receivers
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -317,6 +318,12 @@ func TestSend(t *testing.T) {
 			require.ElementsMatch(t, tc.expectedSent, ms.sentTo)
 		})
 	}
+}
+
+func TestEmailSenderDisabled(t *testing.T) {
+	sender := NewEmailSender(EmailSenderConfig{Disabled: true})
+	err := sender.SendEmail(context.Background(), &SendEmailSettings{To: []string{"a@example.com"}})
+	require.ErrorIs(t, err, errEmailDisabled)
 }
 
 func makeMsg(single bool, addrs ...string) *Message {
