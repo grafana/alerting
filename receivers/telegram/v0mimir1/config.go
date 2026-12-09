@@ -49,6 +49,7 @@ type Config struct {
 	APIUrl               *receivers.URL   `yaml:"api_url" json:"api_url,omitempty"`
 	BotToken             receivers.Secret `yaml:"bot_token,omitempty" json:"token,omitempty"`
 	ChatID               int64            `yaml:"chat_id,omitempty" json:"chat,omitempty"`
+	MessageThreadID      int              `yaml:"message_thread_id,omitempty" json:"message_thread_id,omitempty"`
 	Message              string           `yaml:"message,omitempty" json:"message,omitempty"`
 	DisableNotifications bool             `yaml:"disable_notifications,omitempty" json:"disable_notifications,omitempty"`
 	ParseMode            string           `yaml:"parse_mode,omitempty" json:"parse_mode,omitempty"`
@@ -163,6 +164,13 @@ var Schema = schema.NewIntegrationSchemaVersion(schema.IntegrationSchemaVersion{
 			InputType:    schema.InputTypeText,
 			PropertyName: "chat",
 			Required:     true,
+		},
+		{
+			Label:        "Message Thread ID",
+			Description:  "ID of the message thread where to send notifications",
+			Element:      schema.ElementTypeInput,
+			InputType:    "number",
+			PropertyName: "message_thread_id",
 		},
 		{
 			Label:        "Message",

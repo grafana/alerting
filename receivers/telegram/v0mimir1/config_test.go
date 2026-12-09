@@ -23,6 +23,7 @@ import (
 
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
 	"github.com/grafana/alerting/receivers"
+	"github.com/grafana/alerting/receivers/schema"
 	receiversTesting "github.com/grafana/alerting/receivers/testing"
 )
 
@@ -80,6 +81,74 @@ parse_mode: Markdown
 			require.Equal(t, tt.expected, err)
 		})
 	}
+}
+
+func TestTelegramUnmarshal(t *testing.T) {
+	in := `
+  chat_id: 1234
+  bot_token: secret
+  message_thread_id: 1357
+  api_url: https://api.telegram.org
+`
+	var c Config
+	err := yaml.UnmarshalStrict([]byte(in), &c)
+	require.NoError(t, err)
+
+	require.Equal(t, "https://api.telegram.org", c.APIUrl.String())
+	require.Equal(t, receivers.Secret("secret"), c.BotToken)
+	require.Equal(t, int64(1234), c.ChatID)
+	require.Equal(t, 1357, c.MessageThreadID)
+	require.Equal(t, "HTML", c.ParseMode)
+}
+
+func TestNewConfigMessageThreadID(t *testing.T) {
+	// The base ignored every value for this key because the field did not exist.
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  int
+		bad   bool
+	}{
+		{name: "omitted"},
+		{name: "null", value: `null`},
+		{name: "zero", value: `0`},
+		{name: "integer", value: `1357`, want: 1357},
+		{name: "empty string", value: `""`, bad: true},
+		{name: "quoted integer", value: `"1357"`, bad: true},
+		{name: "object", value: `{}`, bad: true},
+		{name: "boolean", value: `true`, bad: true},
+		{name: "fraction", value: `1.5`, bad: true},
+		{name: "overflow", value: `9223372036854775808`, bad: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := `{"chat":123`
+			if tc.value != "" {
+				input += `,"message_thread_id":` + tc.value
+			}
+			cfg, err := NewConfig(json.RawMessage(input+`}`), receiversTesting.DecryptForTesting(map[string][]byte{
+				"token": []byte("synthetic-token"),
+			}))
+			if tc.bad {
+				require.ErrorContains(t, err, "failed to unmarshal settings")
+				require.ErrorContains(t, err, "message_thread_id")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, cfg.MessageThreadID)
+			require.Equal(t, receivers.Secret("synthetic-token"), cfg.BotToken)
+		})
+	}
+}
+
+func TestMessageThreadIDSchema(t *testing.T) {
+	field, ok := Schema(nil).GetField(schema.ParseIntegrationPath("message_thread_id"))
+	require.True(t, ok)
+	require.Equal(t, schema.ElementType(schema.ElementTypeInput), field.Element)
+	require.Equal(t, schema.InputType("number"), field.InputType)
+	require.False(t, field.Required)
+	require.False(t, field.Secure)
+	require.Empty(t, field.Placeholder)
+	require.Zero(t, DefaultConfig.MessageThreadID)
 }
 
 func TestValidate(t *testing.T) {
