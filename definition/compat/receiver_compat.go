@@ -586,7 +586,7 @@ func DefinitionReceiverToUpstreamReceiver(r Receiver) config.Receiver {
 		upstream.VictorOpsConfigs = append(upstream.VictorOpsConfigs, &config.VictorOpsConfig{
 			NotifierConfig:    amcommoncfg.NotifierConfig(c.NotifierConfig),
 			HTTPConfig:        c.HTTPConfig.ToCommonHTTPClientConfig(),
-			APIKey:            config.Secret(c.APIKey),
+			APIKey:            commonconfig.Secret(c.APIKey),
 			APIURL:            (*amcommoncfg.URL)(c.APIURL),
 			RoutingKey:        c.RoutingKey,
 			MessageType:       c.MessageType,

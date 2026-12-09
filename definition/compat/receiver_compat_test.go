@@ -21,6 +21,7 @@ import (
 	pagerduty_v0mimir1 "github.com/grafana/alerting/receivers/pagerduty/v0mimir1"
 	pushover_v0mimir1 "github.com/grafana/alerting/receivers/pushover/v0mimir1"
 	receiversTesting "github.com/grafana/alerting/receivers/testing"
+	victorops_v0mimir1 "github.com/grafana/alerting/receivers/victorops/v0mimir1"
 )
 
 func TestRoundTrip_DefinitionToUpstreamToDefinition(t *testing.T) {
@@ -31,6 +32,45 @@ func TestRoundTrip_DefinitionToUpstreamToDefinition(t *testing.T) {
 	roundTripped := compat.UpstreamReceiverToDefinitionReceiver(upstream)
 
 	require.Equal(t, original, roundTripped)
+}
+
+func TestVictorOpsCompatPreservesScalarAPIKey(t *testing.T) {
+	cfg := victorops_v0mimir1.GetFullValidConfig()
+	original := compat.Receiver{VictorOpsConfigs: []*victorops_v0mimir1.Config{&cfg}}
+
+	upstream := compat.DefinitionReceiverToUpstreamReceiver(original)
+	require.Len(t, upstream.VictorOpsConfigs, 1)
+	require.Equal(t, string(cfg.APIKey), string(upstream.VictorOpsConfigs[0].APIKey))
+	require.Empty(t, upstream.VictorOpsConfigs[0].APIKeyFile)
+	require.Equal(t, original, compat.UpstreamReceiverToDefinitionReceiver(upstream))
+}
+
+func TestVictorOpsCompatGrafanaImport(t *testing.T) {
+	const input = `
+global:
+  victorops_api_url: https://example.com/victorops
+  victorops_api_key: synthetic-global-key
+route:
+  receiver: victorops
+receivers:
+  - name: victorops
+    victorops_configs:
+      - routing_key: inherited
+      - routing_key: override
+        api_key: synthetic-receiver-key
+`
+	var upstream config.Config
+	decoder := yamlv3.NewDecoder(strings.NewReader(input))
+	decoder.KnownFields(true)
+	require.NoError(t, decoder.Decode(&upstream))
+	require.Len(t, upstream.Receivers, 1)
+	original := upstream.Receivers[0]
+
+	converted := compat.UpstreamReceiverToDefinitionReceiver(original)
+	require.Len(t, converted.VictorOpsConfigs, 2)
+	require.Equal(t, "synthetic-global-key", string(converted.VictorOpsConfigs[0].APIKey))
+	require.Equal(t, "synthetic-receiver-key", string(converted.VictorOpsConfigs[1].APIKey))
+	require.Equal(t, original, compat.DefinitionReceiverToUpstreamReceiver(converted))
 }
 
 func TestPagerDutyCompatGrafanaImport(t *testing.T) {
