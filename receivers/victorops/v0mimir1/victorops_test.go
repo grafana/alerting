@@ -101,14 +101,11 @@ func TestVictorOpsRetry(t *testing.T) {
 }
 
 func TestVictorOpsRedactedURL(t *testing.T) {
-	ctx, u, fn := test.GetContextWithCancelingURL()
-	defer fn()
-
-	secret := "secret"
 	notifier, err := New(
 		&Config{
-			APIURL:     &receivers.URL{URL: u},
-			APIKey:     receivers.Secret(secret),
+			APIURL:     receivers.MustParseURL("http://127.0.0.1/victorops/"),
+			APIKey:     "synthetic-api-key",
+			RoutingKey: "synthetic-routing-key",
 			HTTPConfig: &httpcfg.HTTPClientConfig{},
 		},
 		test.CreateTmpl(t),
@@ -116,7 +113,15 @@ func TestVictorOpsRedactedURL(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	test.AssertNotifyLeaksNoSecret(ctx, t, notifier, secret)
+	ctx, cancel := context.WithCancel(notify.WithGroupKey(t.Context(), "1"))
+	cancel()
+
+	retry, err := notifier.Notify(ctx)
+	require.True(t, retry)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "<redacted>")
+	require.NotContains(t, err.Error(), "synthetic-api-key")
+	require.NotContains(t, err.Error(), "synthetic-routing-key")
 }
 
 func TestVictorOpsTemplating(t *testing.T) {
