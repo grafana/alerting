@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	yamlv3 "go.yaml.in/yaml/v3"
 	"gopkg.in/yaml.v2"
 
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
@@ -103,6 +104,43 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+func TestAPISecretDecoding(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  string
+		valid bool
+	}{
+		{name: "omitted", input: `{}`, valid: true},
+		{name: "null", input: `{"api_secret":null}`, valid: true},
+		{name: "empty", input: `{"api_secret":""}`, valid: true},
+		{name: "scalar", input: `{"api_secret":" inline "}`, want: " inline ", valid: true},
+		{name: "object", input: `{"api_secret":{"value":"inline"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, decoder := range []struct {
+				name      string
+				unmarshal func([]byte, any) error
+			}{
+				{name: "JSON", unmarshal: json.Unmarshal},
+				{name: "YAML v2", unmarshal: yaml.UnmarshalStrict},
+				{name: "YAML v3", unmarshal: yamlv3.Unmarshal},
+			} {
+				t.Run(decoder.name, func(t *testing.T) {
+					var cfg Config
+					err := decoder.unmarshal([]byte(tc.input), &cfg)
+					if !tc.valid {
+						require.Error(t, err)
+						return
+					}
+					require.NoError(t, err)
+					require.Equal(t, receivers.Secret(tc.want), cfg.APISecret)
+				})
+			}
+		})
+	}
+}
+
 func TestNewConfig(t *testing.T) {
 	defaultHTTPConfig := httpcfg.DefaultHTTPClientConfig
 
@@ -130,6 +168,15 @@ func TestNewConfig(t *testing.T) {
 			name: "Error if missing api_secret",
 			settings: `{
 				"api_url": "http://localhost",
+				"corp_id": "corp"
+			}`,
+			expectedInitError: "missing api_secret in wechat config",
+		},
+		{
+			name: "File setting cannot supply the API secret",
+			settings: `{
+				"api_url": "http://localhost",
+				"api_secret_file": "unused.txt",
 				"corp_id": "corp"
 			}`,
 			expectedInitError: "missing api_secret in wechat config",

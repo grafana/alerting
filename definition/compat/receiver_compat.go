@@ -548,7 +548,7 @@ func DefinitionReceiverToUpstreamReceiver(r Receiver) config.Receiver {
 		upstream.WechatConfigs = append(upstream.WechatConfigs, &config.WechatConfig{
 			NotifierConfig: amcommoncfg.NotifierConfig(c.NotifierConfig),
 			HTTPConfig:     c.HTTPConfig.ToCommonHTTPClientConfig(),
-			APISecret:      config.Secret(c.APISecret),
+			APISecret:      commonconfig.Secret(c.APISecret),
 			CorpID:         c.CorpID,
 			Message:        c.Message,
 			APIURL:         (*amcommoncfg.URL)(c.APIURL),
