@@ -34,6 +34,36 @@ func TestRoundTrip_DefinitionToUpstreamToDefinition(t *testing.T) {
 	require.Equal(t, original, roundTripped)
 }
 
+func TestWeChatCompatPreservesScalarAPISecret(t *testing.T) {
+	const input = `
+global:
+  wechat_api_url: https://example.com/wechat/
+  wechat_api_corp_id: synthetic-corp
+  wechat_api_secret: ' global secret '
+route:
+  receiver: wechat
+receivers:
+  - name: wechat
+    wechat_configs:
+      - to_user: inherited
+      - to_user: override
+        api_secret: ' receiver secret '
+`
+	var upstream config.Config
+	decoder := yamlv3.NewDecoder(strings.NewReader(input))
+	decoder.KnownFields(true)
+	require.NoError(t, decoder.Decode(&upstream))
+	require.Len(t, upstream.Receivers, 1)
+	original := upstream.Receivers[0]
+
+	local := compat.UpstreamReceiverToDefinitionReceiver(original)
+	require.Len(t, local.WechatConfigs, 2)
+	require.Equal(t, " global secret ", string(local.WechatConfigs[0].APISecret))
+	require.Equal(t, " receiver secret ", string(local.WechatConfigs[1].APISecret))
+	require.NoError(t, local.Validate())
+	require.Equal(t, original, compat.DefinitionReceiverToUpstreamReceiver(local))
+}
+
 func TestVictorOpsCompatPreservesScalarAPIKey(t *testing.T) {
 	cfg := victorops_v0mimir1.GetFullValidConfig()
 	original := compat.Receiver{VictorOpsConfigs: []*victorops_v0mimir1.Config{&cfg}}

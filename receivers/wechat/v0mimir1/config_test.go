@@ -17,10 +17,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/prometheus/alertmanager/config"
 	"github.com/stretchr/testify/require"
+	yamlv3 "go.yaml.in/yaml/v3"
 	"gopkg.in/yaml.v2"
-	yamlv3 "gopkg.in/yaml.v3"
 
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
 	"github.com/grafana/alerting/receivers"
@@ -105,7 +104,7 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-func TestAPISecretDecodingMatchesFork(t *testing.T) {
+func TestAPISecretDecoding(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		input string
@@ -128,19 +127,14 @@ func TestAPISecretDecodingMatchesFork(t *testing.T) {
 				{name: "YAML v3", unmarshal: yamlv3.Unmarshal},
 			} {
 				t.Run(decoder.name, func(t *testing.T) {
-					var local Config
-					var fork config.WechatConfig
-					localErr := decoder.unmarshal([]byte(tc.input), &local)
-					forkErr := decoder.unmarshal([]byte(tc.input), &fork)
+					var cfg Config
+					err := decoder.unmarshal([]byte(tc.input), &cfg)
 					if !tc.valid {
-						require.Error(t, localErr)
-						require.Error(t, forkErr)
+						require.Error(t, err)
 						return
 					}
-					require.NoError(t, localErr)
-					require.NoError(t, forkErr)
-					require.Equal(t, receivers.Secret(tc.want), local.APISecret)
-					require.Equal(t, tc.want, string(fork.APISecret))
+					require.NoError(t, err)
+					require.Equal(t, receivers.Secret(tc.want), cfg.APISecret)
 				})
 			}
 		})
