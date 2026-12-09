@@ -140,6 +140,29 @@ func TestTelegramNotify(t *testing.T) {
 			expParseMode: "HTML",
 		},
 		{
+			name: "HTML mode at the multibyte rune limit",
+			cfg: Config{
+				ParseMode:  "HTML",
+				Message:    strings.Repeat("é", 4096),
+				HTTPConfig: &httpcfg.HTTPClientConfig{},
+				BotToken:   receivers.Secret(token),
+			},
+			expText:      strings.Repeat("é", 4096),
+			expParseMode: "HTML",
+		},
+		{
+			name: "HTML mode above the multibyte rune limit",
+			cfg: Config{
+				ParseMode:  "HTML",
+				Message:    strings.Repeat("é", 4097),
+				HTTPConfig: &httpcfg.HTTPClientConfig{},
+				BotToken:   receivers.Secret(token),
+			},
+			expText: `Alertmanager notification could not be sent: message length exceeds Telegram limits.
+			Please check the template used for producing the message content.`,
+			expParseMode: "HTML",
+		},
+		{
 			name: "Default mode with too-large message",
 			cfg: Config{
 				Message:    strings.Repeat("y", 5000),
