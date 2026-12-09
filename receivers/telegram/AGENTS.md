@@ -14,6 +14,9 @@
   rejects file references that do not survive the receiver comparison.
 - Keep the local HTTP client without the fork tracing transport. Keep the local
   logger and `SendResolved` interface.
+- Redact the request URL from Telegram v0 send errors. Reuse the local HTTP
+  helper, which matches the pinned fork implementation. Keep the retry result
+  and the underlying transport error.
 
 ## Settings compatibility
 

@@ -60,6 +60,40 @@ func TestTelegramRetry(t *testing.T) {
 	}
 }
 
+func TestTelegramNotify_RedactsSendTimeout(t *testing.T) {
+	client, err := createTelegramClient("https://telegram.invalid", "", &http.Client{
+		Transport: telegramErrorTransport{err: context.DeadlineExceeded},
+	})
+	require.NoError(t, err)
+	notifier := &Notifier{
+		conf: &Config{
+			BotToken: "fixture-token",
+			ChatID:   1,
+			Message:  "test notification",
+		},
+		tmpl:   test.CreateTmpl(t),
+		logger: log.NewNopLogger(),
+		client: client,
+	}
+
+	retry, err := notifier.Notify(notify.WithGroupKey(t.Context(), "1"))
+	require.True(t, retry)
+	require.EqualError(t, err, `Post "<redacted>": context deadline exceeded`)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	var urlErr *url.Error
+	require.ErrorAs(t, err, &urlErr)
+	require.Equal(t, "<redacted>", urlErr.URL)
+	require.True(t, urlErr.Timeout())
+}
+
+type telegramErrorTransport struct {
+	err error
+}
+
+func (t telegramErrorTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, t.err
+}
+
 func TestTelegramNotify(t *testing.T) {
 	token := "secret"
 
