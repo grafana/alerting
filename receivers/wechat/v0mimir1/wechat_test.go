@@ -14,31 +14,44 @@
 package v0mimir1
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-kit/log"
 	"github.com/prometheus/alertmanager/notify"
 	"github.com/prometheus/alertmanager/notify/test"
+	commoncfg "github.com/prometheus/common/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/grafana/alerting/receivers"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
+	"github.com/grafana/alerting/receivers"
 )
 
-func TestWechatUsesInlineSecretForAuthentication(t *testing.T) {
-	const secret = " inline secret "
+func TestWechatKeepsCredentialsOutOfTraces(t *testing.T) {
+	const (
+		secret    = "synthetic-corp-secret"
+		token     = "synthetic-access-token"
+		headerKey = "synthetic-header-key"
+	)
+	var tokenRequests, messageRequests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, headerKey, r.Header.Get("X-API-Key"))
 		switch r.URL.Path {
 		case "/gettoken":
+			tokenRequests.Add(1)
 			assert.Equal(t, secret, r.URL.Query().Get("corpsecret"))
-			_, _ = fmt.Fprint(w, `{"access_token":"test-token"}`)
+			_, _ = fmt.Fprintf(w, `{"access_token":%q}`, token)
 		case "/message/send":
-			assert.Equal(t, "test-token", r.URL.Query().Get("access_token"))
+			messageRequests.Add(1)
+			assert.Equal(t, token, r.URL.Query().Get("access_token"))
 			_, _ = fmt.Fprint(w, `{"errcode":0}`)
 		default:
 			http.NotFound(w, r)
@@ -49,13 +62,29 @@ func TestWechatUsesInlineSecretForAuthentication(t *testing.T) {
 	cfg := GetFullValidConfig()
 	cfg.APIURL = receivers.MustParseURL(server.URL + "/")
 	cfg.APISecret = secret
-	cfg.HTTPConfig = nil
+	cfg.HTTPConfig = &httpcfg.HTTPClientConfig{
+		HTTPHeaders: httpcfg.Headers{"X-API-Key": {Secrets: []commoncfg.Secret{headerKey}}},
+	}
 	notifier, err := New(&cfg, test.CreateTmpl(t), log.NewNopLogger())
 	require.NoError(t, err)
 
-	retry, err := notifier.Notify(notify.WithGroupKey(t.Context(), "test"))
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	ctx, span := provider.Tracer("wechat-test").Start(t.Context(), "notify")
+	retry, err := notifier.Notify(notify.WithGroupKey(ctx, "test"))
+	span.End()
 	require.NoError(t, err)
 	require.False(t, retry)
+	require.EqualValues(t, 1, tokenRequests.Load())
+	require.EqualValues(t, 1, messageRequests.Load())
+
+	spans := recorder.Ended()
+	require.NotEmpty(t, spans)
+	data, err := json.Marshal(tracetest.SpanStubsFromReadOnlySpans(spans))
+	require.NoError(t, err)
+	assert.False(t, strings.Contains(string(data), secret), "trace contains the corporate secret")
+	assert.False(t, strings.Contains(string(data), token), "trace contains the access token")
+	assert.False(t, strings.Contains(string(data), headerKey), "trace contains the custom header secret")
 }
 
 func TestWechatRedactedURLOnInitialAuthentication(t *testing.T) {
