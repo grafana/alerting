@@ -766,7 +766,7 @@ func TestTemplate(ctx context.Context, c TestTemplatesConfigBodyParams, tmplsFac
 	}
 
 	if !c.SkipExternalURLCheck {
-		findings, err := templates.CheckExternalURLDoubleSlash(tmplsFactory, tc)
+		findings, err := templates.CheckExternalURLDoubleSlash(tmplsFactory, tc, templates.WithExternalURLCheckData(DefaultReceiverName, labels, alerts))
 		if err != nil {
 			return nil, err
 		}

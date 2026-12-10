@@ -2,8 +2,11 @@ package templates
 
 import (
 	"testing"
+	"time"
 
 	"github.com/go-kit/log"
+	"github.com/prometheus/alertmanager/types"
+	"github.com/prometheus/common/model"
 	"github.com/stretchr/testify/require"
 )
 
@@ -76,4 +79,23 @@ func TestExternalURLDoubleSlashKeepsFactoryURL(t *testing.T) {
 	tmpl, err := factory.GetTemplate(GrafanaKind)
 	require.NoError(t, err)
 	require.Equal(t, "http://localhost:3000/", tmpl.ExternalURL.String())
+}
+
+func TestExternalURLDoubleSlashUsesProvidedAlerts(t *testing.T) {
+	cfg, err := NewConfig("grafana", "http://localhost:3000/", "", DefaultLimits)
+	require.NoError(t, err)
+	factory, err := NewFactory(nil, cfg, log.NewNopLogger())
+	require.NoError(t, err)
+
+	def := TemplateDefinition{Name: "t", Kind: GrafanaKind, Template: `{{ define "link" }}{{ .ExternalURL }}{{ end }}` +
+		`{{ define "t" }}{{ if eq .CommonLabels.team "x" }}{{ template "link" . }}/path{{ end }}{{ end }}`}
+	alert := &types.Alert{Alert: model.Alert{Labels: model.LabelSet{"alertname": "A", "team": "x"}, StartsAt: time.Now()}}
+
+	findings, err := CheckExternalURLDoubleSlash(factory, def)
+	require.NoError(t, err)
+	require.Empty(t, findings, "default alert does not reach the branch")
+
+	findings, err = CheckExternalURLDoubleSlash(factory, def, WithExternalURLCheckData("r", model.LabelSet{}, []*types.Alert{alert}))
+	require.NoError(t, err)
+	require.Equal(t, []ExternalURLFinding{{Name: "t"}}, findings)
 }

@@ -38,14 +38,34 @@ func HasExternalURLDoubleSlash(source string) bool {
 	return externalURLDoubleSlash.MatchString(source)
 }
 
+// ExternalURLCheckOption customizes CheckExternalURLDoubleSlash.
+type ExternalURLCheckOption func(*externalURLCheckOptions)
+
+type externalURLCheckOptions struct {
+	receiver    string
+	groupLabels model.LabelSet
+	alerts      []*types.Alert
+}
+
+// WithExternalURLCheckData makes the render pass use the given receiver, group labels and alerts
+// instead of a synthetic alert, so data-dependent branches of a template are exercised.
+func WithExternalURLCheckData(receiver string, groupLabels model.LabelSet, alerts []*types.Alert) ExternalURLCheckOption {
+	return func(o *externalURLCheckOptions) {
+		o.receiver = receiver
+		o.groupLabels = groupLabels
+		o.alerts = alerts
+	}
+}
+
 // CheckExternalURLDoubleSlash runs the static pass and a render pass on every top-level definition of
-// def and returns at most one finding per definition name. Grafana's ExternalURL always ends with a
-// slash, so "{{ .ExternalURL }}/path" renders "//". Mimir templates are skipped because an external
+// def and returns at most one finding per definition name. When ExternalURL ends with a slash,
+// "{{ .ExternalURL }}/path" renders "//". Mimir templates are skipped because an external
 // Alertmanager trims the slash.
 // The check only applies when the factory's configured ExternalURL ends with a slash; otherwise
 // "{{ .ExternalURL }}/path" is correct and nothing is reported.
-// The render pass uses a sentinel ExternalURL; factory is not modified.
-func CheckExternalURLDoubleSlash(factory *Factory, def TemplateDefinition) ([]ExternalURLFinding, error) {
+// The render pass uses a sentinel ExternalURL; factory is not modified. By default it renders with
+// one synthetic alert; see WithExternalURLCheckData.
+func CheckExternalURLDoubleSlash(factory *Factory, def TemplateDefinition, opts ...ExternalURLCheckOption) ([]ExternalURLFinding, error) {
 	if def.Kind == MimirKind || !endsWithSlash(factory.cfg.ExternalURL) {
 		return nil, nil
 	}
@@ -75,12 +95,17 @@ func CheckExternalURLDoubleSlash(factory *Factory, def TemplateDefinition) ([]Ex
 		return nil, err
 	}
 
-	now := timeNow()
-	alert := &types.Alert{Alert: model.Alert{
-		Labels:   model.LabelSet{"alertname": "TestAlert"},
-		StartsAt: now,
-	}}
-	data := ExtendData(tmpl.Data("receiver", model.LabelSet{}, nil, "", alert), log.NewNopLogger())
+	o := externalURLCheckOptions{receiver: "receiver", groupLabels: model.LabelSet{}}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	if len(o.alerts) == 0 {
+		o.alerts = []*types.Alert{{Alert: model.Alert{
+			Labels:   model.LabelSet{"alertname": "TestAlert"},
+			StartsAt: timeNow(),
+		}}}
+	}
+	data := ExtendData(tmpl.Data(o.receiver, o.groupLabels, nil, "", o.alerts...), log.NewNopLogger())
 
 	var findings []ExternalURLFinding
 	for _, name := range names {
