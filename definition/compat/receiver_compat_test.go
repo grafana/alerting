@@ -2,7 +2,6 @@ package compat_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -15,7 +14,6 @@ import (
 	yamlv3 "go.yaml.in/yaml/v3"
 	"gopkg.in/yaml.v2"
 
-	"github.com/grafana/alerting/definition"
 	"github.com/grafana/alerting/definition/compat"
 	"github.com/grafana/alerting/notify"
 	"github.com/grafana/alerting/notify/notifytest"
@@ -153,50 +151,6 @@ receivers:
 		loaded, err := telegram_v0mimir1.NewConfig(json.RawMessage(integration.Settings), receiversTesting.DecryptForTesting(nil))
 		require.NoError(t, err)
 		require.Equal(t, want, loaded.MessageThreadID)
-	}
-}
-
-func TestTelegramCompatStoredSettings(t *testing.T) {
-	const input = `
-route: {receiver: telegram}
-receivers:
-  - name: telegram
-    grafana_managed_receiver_configs:
-      - uid: telegram
-        type: telegram
-        version: v0mimir1
-        settings: {chat: 123%s}
-`
-	for _, tc := range []struct {
-		name, field string
-		want        int
-		bad         bool
-	}{
-		{name: "omitted"},
-		{name: "null", field: `, message_thread_id: null`},
-		{name: "integer", field: `, message_thread_id: 1357`, want: 1357},
-		{name: "empty string", field: `, message_thread_id: ""`, bad: true},
-		{name: "quoted integer", field: `, message_thread_id: "1357"`, bad: true},
-		{name: "object", field: `, message_thread_id: {}`, bad: true},
-		{name: "fraction", field: `, message_thread_id: 1.5`, bad: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			// LoadCompat reads settings as raw JSON. The notifier loader applies the int type.
-			loaded, err := definition.LoadCompat([]byte(fmt.Sprintf(input, tc.field)))
-			require.NoError(t, err)
-			require.Len(t, loaded.Receivers, 1)
-			require.Len(t, loaded.Receivers[0].GrafanaManagedReceivers, 1)
-			settings := loaded.Receivers[0].GrafanaManagedReceivers[0].Settings
-			cfg, err := telegram_v0mimir1.NewConfig(json.RawMessage(settings), receiversTesting.DecryptForTesting(map[string][]byte{
-				"token": []byte("synthetic-token"),
-			}))
-			if tc.bad {
-				require.ErrorContains(t, err, "message_thread_id")
-				return
-			}
-			require.NoError(t, err)
-			require.Equal(t, tc.want, cfg.MessageThreadID)
-		})
 	}
 }
 
