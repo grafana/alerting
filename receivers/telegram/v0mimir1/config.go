@@ -35,6 +35,7 @@ var DefaultConfig = Config{
 	NotifierConfig: receivers.NotifierConfig{
 		VSendResolved: true,
 	},
+	APIUrl:               receivers.MustParseURL("https://api.telegram.org"),
 	DisableNotifications: false,
 	Message:              `{{ template "telegram.default.message" . }}`,
 	ParseMode:            "HTML",
@@ -55,6 +56,13 @@ type Config struct {
 	ParseMode            string           `yaml:"parse_mode,omitempty" json:"parse_mode,omitempty"`
 }
 
+// configWithDefaults gives each decoder its own mutable URL.
+func configWithDefaults() Config {
+	cfg := DefaultConfig
+	cfg.APIUrl = cfg.APIUrl.Copy()
+	return cfg
+}
+
 // UnmarshalYAML implements the yaml.Unmarshaler interface.
 func (c *Config) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	type plain Config
@@ -63,7 +71,7 @@ func (c *Config) UnmarshalYAML(unmarshal func(interface{}) error) error {
 		BotTokenJson receivers.Secret `yaml:"token"`
 		ChatIDJson   int64            `yaml:"chat"`
 	}
-	pl := withFallback{plain: plain(DefaultConfig)}
+	pl := withFallback{plain: plain(configWithDefaults())}
 	if err := unmarshal(&pl); err != nil {
 		return err
 	}
@@ -79,7 +87,7 @@ func (c *Config) UnmarshalYAML(unmarshal func(interface{}) error) error {
 
 // NewConfig creates a Config from raw JSON and a decrypt function for secure fields.
 func NewConfig(jsonData json.RawMessage, decrypt receivers.DecryptFunc) (Config, error) {
-	settings := DefaultConfig
+	settings := configWithDefaults()
 	var err error
 	if err := json.Unmarshal(jsonData, &settings); err != nil {
 		return Config{}, fmt.Errorf("failed to unmarshal settings: %w", err)
@@ -115,6 +123,9 @@ func (c *Config) validate() error {
 	}
 	if c.ChatID == 0 {
 		return errors.New("missing chat_id on telegram_config")
+	}
+	if c.APIUrl == nil || c.APIUrl.URL == nil {
+		return errors.New("missing api_url on telegram_config")
 	}
 	if c.ParseMode != "" &&
 		c.ParseMode != "Markdown" &&

@@ -36,25 +36,6 @@ import (
 	"github.com/grafana/alerting/receivers"
 )
 
-func TestTelegramClientAPIURL(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		url  *receivers.URL
-		want string
-	}{
-		{name: "default", want: "https://api.telegram.org"},
-		{name: "custom", url: receivers.MustParseURL("https://telegram.example.org"), want: "https://telegram.example.org"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := DefaultConfig
-			cfg.APIUrl = tc.url
-			n, err := New(&cfg, test.CreateTmpl(t), log.NewNopLogger())
-			require.NoError(t, err)
-			require.Equal(t, tc.want, n.client.URL)
-		})
-	}
-}
-
 func TestTelegramRetry(t *testing.T) {
 	// Fake url for testing purposes
 	fakeURL := receivers.URL{

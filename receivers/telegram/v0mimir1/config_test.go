@@ -32,6 +32,7 @@ func TestTelegramConfiguration(t *testing.T) {
 		name         string
 		in           string
 		wantThreadID int
+		wantAPIURL   string
 		expected     error
 	}{
 		{
@@ -49,6 +50,17 @@ chat_id: 123
 message_thread_id: 1357
 `,
 			wantThreadID: 1357,
+			wantAPIURL:   "https://api.telegram.org",
+		},
+		{
+			name:       "custom api_url",
+			in:         "bot_token: xyz\nchat_id: 123\napi_url: https://telegram.example.org",
+			wantAPIURL: "https://telegram.example.org",
+		},
+		{
+			name:     "null api_url",
+			in:       "bot_token: xyz\nchat_id: 123\napi_url: null",
+			expected: errors.New("missing api_url on telegram_config"),
 		},
 		{
 			name: "with no chat_id set - it fails",
@@ -67,7 +79,8 @@ parse_mode: invalid
 			expected: errors.New("unknown parse_mode on telegram_config, must be Markdown, MarkdownV2, HTML or empty string"),
 		},
 		{
-			name: "json tags are supported",
+			name:       "json tags are supported",
+			wantAPIURL: "https://api.telegram.org",
 			in: `
 token: xyz
 chat: 123
@@ -84,6 +97,7 @@ parse_mode: Markdown
 			require.Equal(t, tt.expected, err)
 			if err == nil {
 				require.Equal(t, tt.wantThreadID, cfg.MessageThreadID)
+				require.Equal(t, tt.wantAPIURL, cfg.APIUrl.String())
 			}
 		})
 	}
@@ -160,11 +174,14 @@ func TestNewConfig(t *testing.T) {
 	minimalConfig := Config{
 		NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
 		HTTPConfig:     &defaultHTTPConfig,
+		APIUrl:         receivers.MustParseURL("https://api.telegram.org"),
 		BotToken:       "test-token",
 		ChatID:         123,
 		Message:        DefaultConfig.Message,
 		ParseMode:      DefaultConfig.ParseMode,
 	}
+	customURLConfig := minimalConfig
+	customURLConfig.APIUrl = receivers.MustParseURL("https://telegram.example.org")
 	threadConfig := minimalConfig
 	threadConfig.MessageThreadID = 1357
 	const threadIDError = "Config.message_thread_id of type int"
@@ -198,6 +215,16 @@ func TestNewConfig(t *testing.T) {
 				"chat": 123
 			}`,
 			expectedConfig: minimalConfig,
+		},
+		{
+			name:           "Custom api_url",
+			settings:       `{"token":"test-token","chat":123,"api_url":"https://telegram.example.org"}`,
+			expectedConfig: customURLConfig,
+		},
+		{
+			name:              "Null api_url",
+			settings:          `{"token":"test-token","chat":123,"api_url":null}`,
+			expectedInitError: "missing api_url on telegram_config",
 		},
 		// The base ignored this key. The loader now decodes it as an integer.
 		{
@@ -254,6 +281,7 @@ func TestNewConfig(t *testing.T) {
 			expectedConfig: Config{
 				NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
 				HTTPConfig:     &defaultHTTPConfig,
+				APIUrl:         minimalConfig.APIUrl,
 				BotToken:       "secret-token",
 				ChatID:         123,
 				Message:        DefaultConfig.Message,
@@ -272,6 +300,7 @@ func TestNewConfig(t *testing.T) {
 			expectedConfig: Config{
 				NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
 				HTTPConfig:     &defaultHTTPConfig,
+				APIUrl:         minimalConfig.APIUrl,
 				BotToken:       "override",
 				ChatID:         123,
 				Message:        DefaultConfig.Message,
@@ -282,7 +311,7 @@ func TestNewConfig(t *testing.T) {
 			name:     "FullValidConfigForTesting is valid",
 			settings: FullValidConfigForTesting,
 			expectedConfig: func() Config {
-				cfg := DefaultConfig
+				cfg := configWithDefaults()
 				_ = json.Unmarshal([]byte(FullValidConfigForTesting), &cfg)
 				httpCfg := httpcfg.DefaultHTTPClientConfig
 				cfg.HTTPConfig = &httpCfg
