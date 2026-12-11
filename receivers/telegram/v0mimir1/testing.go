@@ -7,6 +7,7 @@ const FullValidConfigForTesting = `{
 	"http_config": {},
 	"token": "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11",
 	"chat": -1001234567890,
+	"message_thread_id": 1357,
 	"message": "TestMessage",
 	"parse_mode": "MarkdownV2",
 	"send_resolved": true
@@ -19,6 +20,7 @@ func GetFullValidConfig() Config {
 	cfg.APIUrl = receivers.MustParseURL("https://api.telegram.org")
 	cfg.BotToken = "secret-bot-token"
 	cfg.ChatID = 12345
+	cfg.MessageThreadID = 1357
 	cfg.Message = "Custom Message"
 	cfg.DisableNotifications = true
 	cfg.ParseMode = "HTML"

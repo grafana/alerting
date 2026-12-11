@@ -20,6 +20,8 @@ import (
 	jira_v0mimir1 "github.com/grafana/alerting/receivers/jira/v0mimir1"
 	pagerduty_v0mimir1 "github.com/grafana/alerting/receivers/pagerduty/v0mimir1"
 	pushover_v0mimir1 "github.com/grafana/alerting/receivers/pushover/v0mimir1"
+	"github.com/grafana/alerting/receivers/schema"
+	telegram_v0mimir1 "github.com/grafana/alerting/receivers/telegram/v0mimir1"
 	receiversTesting "github.com/grafana/alerting/receivers/testing"
 	victorops_v0mimir1 "github.com/grafana/alerting/receivers/victorops/v0mimir1"
 )
@@ -101,6 +103,55 @@ receivers:
 	require.Equal(t, "synthetic-global-key", string(converted.VictorOpsConfigs[0].APIKey))
 	require.Equal(t, "synthetic-receiver-key", string(converted.VictorOpsConfigs[1].APIKey))
 	require.Equal(t, original, compat.DefinitionReceiverToUpstreamReceiver(converted))
+}
+
+func TestTelegramCompatGrafanaImport(t *testing.T) {
+	const input = `
+global:
+  telegram_bot_token: synthetic-global-token
+route:
+  receiver: telegram
+receivers:
+  - name: telegram
+    telegram_configs:
+      - chat_id: 1234
+        message_thread_id: 1357
+      - chat_id: 5678
+`
+	var upstream config.Config
+	decoder := yamlv3.NewDecoder(strings.NewReader(input))
+	decoder.KnownFields(true)
+	require.NoError(t, decoder.Decode(&upstream))
+	require.Len(t, upstream.Receivers, 1)
+	original := upstream.Receivers[0]
+	require.Len(t, original.TelegramConfigs, 2)
+	require.Equal(t, 1357, original.TelegramConfigs[0].MessageThreadID)
+	require.Equal(t, "synthetic-global-token", string(original.TelegramConfigs[0].BotToken))
+
+	local := compat.UpstreamReceiverToDefinitionReceiver(original)
+	require.NoError(t, local.Validate())
+	require.Len(t, local.TelegramConfigs, 2)
+	require.Equal(t, 1357, local.TelegramConfigs[0].MessageThreadID)
+	require.Equal(t, original, compat.DefinitionReceiverToUpstreamReceiver(local))
+
+	converted, err := notify.PostableMimirReceiverToPostableGrafanaReceiver(local)
+	require.NoError(t, err)
+	require.Len(t, converted.GrafanaManagedReceivers, 2)
+	for i, want := range []int{1357, 0} {
+		integration := converted.GrafanaManagedReceivers[i]
+		require.Equal(t, "telegram", integration.Type)
+		require.Equal(t, string(schema.V0mimir1), integration.Version)
+		var settings map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(integration.Settings, &settings))
+		if want == 0 {
+			require.NotContains(t, settings, "message_thread_id")
+		} else {
+			require.Equal(t, json.RawMessage(`1357`), settings["message_thread_id"])
+		}
+		loaded, err := telegram_v0mimir1.NewConfig(json.RawMessage(integration.Settings), receiversTesting.DecryptForTesting(nil))
+		require.NoError(t, err)
+		require.Equal(t, want, loaded.MessageThreadID)
+	}
 }
 
 func TestPagerDutyCompatGrafanaImport(t *testing.T) {
