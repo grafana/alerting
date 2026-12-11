@@ -50,7 +50,11 @@ func New(conf *Config, t *template.Template, l log.Logger, httpOpts ...commoncfg
 		return nil, err
 	}
 
-	client, err := createTelegramClient(conf.APIUrl.String(), conf.ParseMode, httpclient)
+	var apiURL string
+	if conf.APIUrl != nil {
+		apiURL = conf.APIUrl.String()
+	}
+	client, err := createTelegramClient(apiURL, conf.ParseMode, httpclient)
 	if err != nil {
 		return nil, err
 	}
