@@ -81,6 +81,31 @@ func TestEmailAuthErrorsAndFallback(t *testing.T) {
 	require.IsType(t, &loginAuth{}, auth)
 }
 
+func TestEmailNotifyThreadingRequiresGroupKeyBeforeDial(t *testing.T) {
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	settings := fmt.Sprintf(`{"to":"to@example.com","from":"from@example.com","smarthost":%q,"threading":{"enabled":true,"thread_by_date":"none"}}`, listener.Addr())
+	n, err := Factory.NewNotifier(json.RawMessage(settings), receiversTesting.DecryptForTesting(nil), receivers.Metadata{}, receivers.NotifierOpts{
+		Template: templates.ForTests(t), Logger: log.NewNopLogger(),
+	})
+	require.NoError(t, err)
+
+	accepted := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err == nil {
+			_ = conn.Close()
+		}
+		accepted <- err
+	}()
+	retry, notifyErr := n.Notify(t.Context())
+	require.NoError(t, listener.Close())
+	require.ErrorIs(t, <-accepted, net.ErrClosed, "no SMTP connection should be accepted")
+	require.EqualError(t, notifyErr, "group key missing")
+	require.False(t, retry)
+}
+
 func TestEmailNotifySMTP(t *testing.T) {
 	certSource := httptest.NewTLSServer(nil)
 	t.Cleanup(certSource.Close)
@@ -88,17 +113,20 @@ func TestEmailNotifySMTP(t *testing.T) {
 	tlsSettings, err := json.Marshal(map[string]string{"ca": string(ca)})
 	require.NoError(t, err)
 	for _, tc := range []struct {
-		name     string
-		settings string
-		mode     string
-		response string
+		name         string
+		settings     string
+		mode         string
+		response     string
+		groupKey     string
+		threadRootID string
 	}{
 		{name: "minimal direct settings", response: "250 delivered"},
 		{name: "rejected data", response: "451 delivery rejected"},
 		{name: "implicit TLS", mode: "implicit", response: "250 delivered", settings: `,"force_implicit_tls":true,"require_tls":true,"tls_config":` + string(tlsSettings)},
 		{name: "STARTTLS", mode: "starttls", response: "250 delivered", settings: `,"require_tls":true,"tls_config":` + string(tlsSettings)},
-		{name: "thread without date", response: "250 delivered", settings: `,"threading":{"enabled":true,"thread_by_date":"none"}`},
-		{name: "thread by date", response: "250 delivered", settings: `,"threading":{"enabled":true,"thread_by_date":"daily"}`},
+		{name: "thread without date", response: "250 delivered", settings: `,"threading":{"enabled":true,"thread_by_date":"none"}`, groupKey: "test-group-key", threadRootID: "<alert-e226460f856f9d19-@alertmanager>"},
+		{name: "different group has a different thread", response: "250 delivered", settings: `,"threading":{"enabled":true,"thread_by_date":"none"}`, groupKey: "another-group-key", threadRootID: "<alert-add88dd3efa0eb58-@alertmanager>"},
+		{name: "thread by date", response: "250 delivered", settings: `,"threading":{"enabled":true,"thread_by_date":"daily"}`, groupKey: "test-group-key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -121,8 +149,12 @@ func TestEmailNotifySMTP(t *testing.T) {
 				message, err := serveSMTP(listener, certSource.TLS, tc.mode, tc.response)
 				done <- result{message: message, err: err}
 			}()
+			ctx := t.Context()
+			if tc.groupKey != "" {
+				ctx = notify.WithGroupKey(ctx, tc.groupKey)
+			}
 			before := time.Now().Format("2006-01-02")
-			retry, notifyErr := n.Notify(notify.WithGroupKey(t.Context(), "test-group-key"))
+			retry, notifyErr := n.Notify(ctx)
 			after := time.Now().Format("2006-01-02")
 			got := <-done
 			require.NoError(t, got.err)
@@ -142,11 +174,11 @@ func TestEmailNotifySMTP(t *testing.T) {
 			require.NotEmpty(t, msg.Header.Get("Message-Id"))
 			refs := msg.Header.Get("References")
 			require.Equal(t, refs, msg.Header.Get("In-Reply-To"))
-			switch tc.name {
-			case "thread without date":
-				require.Regexp(t, `^<alert-[A-Za-z0-9_-]{16}-@alertmanager>$`, refs)
-			case "thread by date":
-				require.Regexp(t, `^<alert-[A-Za-z0-9_-]{16}-(`+before+`|`+after+`)@alertmanager>$`, refs)
+			switch {
+			case tc.threadRootID != "":
+				require.Equal(t, tc.threadRootID, refs)
+			case tc.name == "thread by date":
+				require.Regexp(t, `^<alert-e226460f856f9d19-(`+before+`|`+after+`)@alertmanager>$`, refs)
 			default:
 				require.Empty(t, refs)
 			}

@@ -137,6 +137,16 @@ func (n *Email) Notify(ctx context.Context, as ...*types.Alert) (bool, error) {
 		err     error
 		success = false
 	)
+	threading := n.conf.Threading
+	threadingEnabled := threading != nil && threading.Enabled
+	var key notify.Key
+	if threadingEnabled {
+		key, err = notify.ExtractGroupKey(ctx)
+		if err != nil {
+			return false, err
+		}
+	}
+
 	useImplicitTLS := n.useImplicitTLS()
 	if useImplicitTLS {
 		commonTls := httpcfg.ToCommonTLSConfig(n.conf.TLSConfig)
@@ -275,15 +285,11 @@ func (n *Email) Notify(ctx context.Context, as ...*types.Alert) (bool, error) {
 		fmt.Fprintf(buffer, "Message-Id: %s\r\n", fmt.Sprintf("<%d.%d@%s>", time.Now().UnixNano(), rand.Uint64(), n.hostname))
 	}
 
-	if n.conf.Threading != nil && n.conf.Threading.Enabled {
-		key, err := notify.ExtractGroupKey(ctx)
-		if err != nil {
-			return false, err
-		}
+	if threadingEnabled {
 		// Add threading headers. All notifications for the same alert group
 		// (identified by key hash) are threaded together.
 		threadBy := ""
-		if n.conf.Threading.ThreadByDate != "none" {
+		if threading.ThreadByDate != "none" {
 			// ThreadByDate is 'daily':
 			// Use current date so all mails for this alert today thread together.
 			threadBy = time.Now().Format("2006-01-02")

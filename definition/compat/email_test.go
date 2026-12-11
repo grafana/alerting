@@ -12,6 +12,7 @@ import (
 	"github.com/prometheus/alertmanager/config"
 	"github.com/stretchr/testify/require"
 	yamlv3 "go.yaml.in/yaml/v3"
+	yamlv2 "gopkg.in/yaml.v2"
 
 	"github.com/grafana/alerting/definition/compat"
 	"github.com/grafana/alerting/notify"
@@ -97,6 +98,44 @@ func TestEmailCompatGrafanaImport(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, *local.EmailConfigs[0], loaded)
 			n, err := email_v0mimir1.Factory.NewNotifier(json.RawMessage(integration.Settings), receiversTesting.DecryptForTesting(nil), receivers.Metadata{}, receivers.NotifierOpts{
+				Template: templates.ForTests(t), Logger: log.NewNopLogger(),
+			})
+			require.NoError(t, err)
+			require.False(t, n.SendResolved())
+		})
+	}
+}
+
+func TestEmailMinimalLegacySettingsBoundary(t *testing.T) {
+	const yamlInput = `
+name: email
+email_configs:
+  - to: to@example.com
+    from: from@example.com
+    smarthost: localhost:587
+`
+	const jsonInput = `{"name":"email","email_configs":[{"to":"to@example.com","from":"from@example.com","smarthost":"localhost:587"}]}`
+	for _, tc := range []struct {
+		name, input string
+		decode      func([]byte, any) error
+	}{
+		{name: "YAML v2", input: yamlInput, decode: yamlv2.UnmarshalStrict},
+		{name: "YAML v3", input: yamlInput, decode: yamlv3.Unmarshal},
+		{name: "JSON", input: jsonInput, decode: json.Unmarshal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var legacy compat.Receiver
+			require.NoError(t, tc.decode([]byte(tc.input), &legacy))
+			require.NoError(t, legacy.Validate())
+			converted, err := notify.PostableMimirReceiverToPostableGrafanaReceiver(legacy)
+			require.NoError(t, err)
+			require.Len(t, converted.GrafanaManagedReceivers, 1)
+			integration := converted.GrafanaManagedReceivers[0]
+			require.Equal(t, string(email_v0mimir1.Type), integration.Type)
+			require.Equal(t, string(email_v0mimir1.Version), integration.Version)
+			factory, ok := notify.GetFactoryForIntegrationVersion(email_v0mimir1.Type, email_v0mimir1.Version)
+			require.True(t, ok)
+			n, err := factory.NewNotifier(json.RawMessage(integration.Settings), receiversTesting.DecryptForTesting(nil), receivers.Metadata{}, receivers.NotifierOpts{
 				Template: templates.ForTests(t), Logger: log.NewNopLogger(),
 			})
 			require.NoError(t, err)

@@ -20,7 +20,9 @@
 - Native settings store threading as an optional pointer. Saving old settings
   does not add a `threading` object. An empty effective upstream threading
   value imports as absent. Export converts absent threading to the upstream
-  zero value and retains all nonzero fields.
+  zero value and retains all nonzero fields. When threading is enabled, the
+  notifier checks for a group key before dialing SMTP. This prevents SMTP
+  side effects when the caller does not supply a group key.
 - Direct settings can omit `require_tls`. The notifier retains its nil guard
   because only the upstream YAML loader guarantees a value.
 - The receiver uses inline and decrypted credentials only. It does not support
