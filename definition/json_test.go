@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/prometheus/alertmanager/timeinterval"
+	commoncfg "github.com/prometheus/common/config"
 )
 
 func TestMarshalJSONWithSecrets(t *testing.T) {
@@ -28,7 +29,7 @@ func TestMarshalJSONWithSecrets(t *testing.T) {
 	maskedSecret := string(maskedSecretBytes)
 
 	globalConfig := config.DefaultGlobalConfig()
-	globalConfig.SMTPAuthPassword = config.Secret("smtp-password")
+	globalConfig.SMTPAuthPassword = commoncfg.Secret("smtp-password")
 	globalConfig.SlackAPIURL = (*amcommoncfg.SecretURL)(&amcommoncfg.URL{URL: testURL})
 
 	cfg := PostableApiAlertingConfig{

@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-kit/log"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"github.com/prometheus/alertmanager/notify"
 
@@ -24,6 +25,28 @@ import (
 	"github.com/grafana/alerting/receivers/schema"
 	"github.com/grafana/alerting/templates"
 )
+
+// This test models the settings boundary after Grafana file provisioning picks v1.
+// It does not use the Grafana file reader.
+func TestEmailMinimalProvisioningSettingsBoundary(t *testing.T) {
+	var contactPoint struct {
+		Settings map[string]any `yaml:"settings"`
+	}
+	require.NoError(t, yaml.Unmarshal([]byte("settings:\n  addresses: ops@example.com\n"), &contactPoint))
+	settings, err := json.Marshal(contactPoint.Settings)
+	require.NoError(t, err)
+	factory, ok := GetFactoryForIntegrationVersion(schema.EmailType, schema.V1)
+	require.True(t, ok)
+	sender := receivers.MockNotificationService()
+	n, err := factory.NewNotifier(settings, nil, receivers.Metadata{}, receivers.NotifierOpts{
+		Template: templates.ForTests(t), Logger: log.NewNopLogger(), EmailSender: sender,
+		Images: &images.UnavailableProvider{},
+	})
+	require.NoError(t, err)
+	_, err = n.Notify(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []string{"ops@example.com"}, sender.EmailSync.To)
+}
 
 func TestBuildReceiversIntegrations(t *testing.T) {
 	var orgID = rand.Int63()

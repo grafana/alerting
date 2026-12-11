@@ -17,6 +17,20 @@ import (
 	"github.com/grafana/alerting/templates"
 )
 
+func TestNotifyMinimalSettings(t *testing.T) {
+	sender := receivers.MockNotificationService()
+	n, err := Factory.NewNotifier(json.RawMessage(`{"addresses":"ops@example.com"}`), nil, receivers.Metadata{}, receivers.NotifierOpts{
+		Template: templates.ForTests(t), Logger: log.NewNopLogger(), EmailSender: sender,
+		Images: &images.UnavailableProvider{},
+	})
+	require.NoError(t, err)
+	require.True(t, n.SendResolved())
+	_, err = n.Notify(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []string{"ops@example.com"}, sender.EmailSync.To)
+	require.False(t, sender.EmailSync.SingleEmail)
+}
+
 func TestNotify(t *testing.T) {
 	tmpl := templates.ForTests(t)
 	externalURL, err := url.Parse("http://localhost/base")

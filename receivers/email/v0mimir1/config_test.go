@@ -15,11 +15,13 @@ package v0mimir1
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/mail"
 	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	yamlv3 "go.yaml.in/yaml/v3"
 	"gopkg.in/yaml.v2"
 
 	commoncfg "github.com/prometheus/common/config"
@@ -28,6 +30,135 @@ import (
 	"github.com/grafana/alerting/receivers"
 	receiversTesting "github.com/grafana/alerting/receivers/testing"
 )
+
+func TestTLSValueDecoders(t *testing.T) {
+	const jsonSettings = `"to":"to@example.com","from":"from@example.com","smarthost":"smtp.example.com:587"`
+	const yamlSettings = "to: to@example.com\nfrom: from@example.com\nsmarthost: smtp.example.com:587\n"
+	for _, tc := range []struct {
+		name       string
+		tlsJSON    string
+		tlsYAML    string
+		serverName string
+		invalid    bool
+	}{
+		{name: "omitted"},
+		{name: "null", tlsJSON: `,"tls_config":null`, tlsYAML: "tls_config: null"},
+		{name: "empty", tlsJSON: `,"tls_config":{}`, tlsYAML: "tls_config: {}"},
+		{name: "scalar", tlsJSON: `,"tls_config":"bad"`, tlsYAML: "tls_config: bad", invalid: true},
+		{name: "object", tlsJSON: `,"tls_config":{"server_name":"smtp.example.com"}`, tlsYAML: "tls_config: {server_name: smtp.example.com}", serverName: "smtp.example.com"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, decoder := range []struct {
+				name   string
+				decode func(*Config) error
+			}{
+				{name: "native settings", decode: func(cfg *Config) error {
+					var err error
+					*cfg, err = NewConfig(json.RawMessage("{"+jsonSettings+tc.tlsJSON+"}"), receiversTesting.DecryptForTesting(nil))
+					return err
+				}},
+				{name: "direct JSON", decode: func(cfg *Config) error {
+					return json.Unmarshal([]byte("{"+jsonSettings+tc.tlsJSON+"}"), cfg)
+				}},
+				{name: "YAML v2", decode: func(cfg *Config) error {
+					return yaml.UnmarshalStrict([]byte(yamlSettings+tc.tlsYAML), cfg)
+				}},
+				{name: "YAML v3", decode: func(cfg *Config) error {
+					return yamlv3.Unmarshal([]byte(yamlSettings+tc.tlsYAML), cfg)
+				}},
+			} {
+				t.Run(decoder.name, func(t *testing.T) {
+					var cfg Config
+					err := decoder.decode(&cfg)
+					if tc.invalid {
+						require.Error(t, err)
+						return
+					}
+					require.NoError(t, err)
+					require.Equal(t, httpcfg.TLSConfig{ServerName: tc.serverName}, cfg.TLSConfig)
+					encoded, err := json.Marshal(cfg)
+					require.NoError(t, err)
+					var settings map[string]json.RawMessage
+					require.NoError(t, json.Unmarshal(encoded, &settings))
+					want := `{"insecure_skip_verify":false}`
+					if tc.serverName != "" {
+						want = fmt.Sprintf(`{"insecure_skip_verify":false,"server_name":%q}`, tc.serverName)
+					}
+					require.JSONEq(t, want, string(settings["tls_config"]))
+				})
+			}
+		})
+	}
+}
+
+func TestThreadingOptionalSettings(t *testing.T) {
+	const required = `"to":"to@example.com","from":"from@example.com","smarthost":"smtp.example.com:587"`
+	for _, tc := range []struct {
+		name string
+		wire string
+		want *ThreadingConfig
+	}{
+		{name: "omitted"},
+		{name: "null", wire: `,"threading":null`},
+		{name: "empty", wire: `,"threading":{}`, want: &ThreadingConfig{}},
+		{name: "explicitly disabled", wire: `,"threading":{"enabled":false}`, want: &ThreadingConfig{}},
+		{name: "disabled with date", wire: `,"threading":{"enabled":false,"thread_by_date":"daily"}`, want: &ThreadingConfig{ThreadByDate: "daily"}},
+		{name: "enabled", wire: `,"threading":{"enabled":true,"thread_by_date":"none"}`, want: &ThreadingConfig{Enabled: true, ThreadByDate: "none"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := []byte("{" + required + tc.wire + "}")
+			loaded, err := NewConfig(input, receiversTesting.DecryptForTesting(nil))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, loaded.Threading)
+			for _, decode := range []func([]byte, any) error{json.Unmarshal, yaml.UnmarshalStrict, yamlv3.Unmarshal} {
+				var cfg Config
+				require.NoError(t, decode(input, &cfg))
+				require.Equal(t, tc.want, cfg.Threading)
+			}
+
+			stored, err := receivers.PlainSecretsJSON.Marshal(loaded)
+			require.NoError(t, err)
+			var fields map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(stored, &fields))
+			if tc.want == nil {
+				require.NotContains(t, fields, "threading")
+			} else {
+				require.Contains(t, fields, "threading")
+			}
+			reloaded, err := NewConfig(stored, receiversTesting.DecryptForTesting(nil))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, reloaded.Threading)
+		})
+	}
+}
+
+func TestThreadingValidation(t *testing.T) {
+	const required = `"to":"to@example.com","from":"from@example.com","smarthost":"smtp.example.com:587"`
+	for _, tc := range []struct {
+		name, extra, wantError string
+	}{
+		{name: "omitted"},
+		{name: "null", extra: `,"threading":null`},
+		{name: "empty", extra: `,"threading":{}`},
+		{name: "disabled", extra: `,"threading":{"enabled":false,"thread_by_date":"unused"},"headers":{"references":"custom"}`},
+		{name: "daily", extra: `,"threading":{"enabled":true,"thread_by_date":"daily"}`},
+		{name: "none", extra: `,"threading":{"enabled":true,"thread_by_date":"none"}`},
+		{name: "invalid date", extra: `,"threading":{"enabled":true,"thread_by_date":"weekly"}`, wantError: "threading.thread_by_date must be either 'none' or 'daily'"},
+		{name: "missing date", extra: `,"threading":{"enabled":true}`, wantError: "threading.thread_by_date must be either 'none' or 'daily'"},
+		{name: "references conflict", extra: `,"threading":{"enabled":true,"thread_by_date":"none"},"headers":{"references":"custom"}`, wantError: "conflicts with custom References header"},
+		{name: "in-reply-to conflict", extra: `,"threading":{"enabled":true,"thread_by_date":"none"},"headers":{"in-reply-to":"custom"}`, wantError: "conflicts with custom In-Reply-To header"},
+		{name: "scalar", extra: `,"threading":true`, wantError: "failed to unmarshal settings"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := NewConfig(json.RawMessage("{"+required+tc.extra+"}"), receiversTesting.DecryptForTesting(nil))
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
 
 func TestEmailToIsPresent(t *testing.T) {
 	in := `
