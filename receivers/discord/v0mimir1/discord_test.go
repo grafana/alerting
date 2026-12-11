@@ -174,16 +174,12 @@ func TestDiscord_Notify(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Read the request as a string
 		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			http.Error(w, "reading request body failed", http.StatusBadRequest)
-			return
-		}
+		require.NoError(t, err, "reading request body failed")
 		// Store the request body in the response
 		resp = string(body)
 
 		w.WriteHeader(http.StatusOK)
 	}))
-	t.Cleanup(srv.Close)
 
 	srvURL, err := url.Parse(srv.URL)
 	require.NoError(t, err)

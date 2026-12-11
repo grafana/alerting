@@ -14,7 +14,3 @@
   for all 4xx responses, including 401, 403, and 429.
 - Tests use an inline webhook URL, the local config and logger, and
   `t.Context()`. Fork comparisons are in `definition/compat`.
-- The copied payload test returns HTTP 400 for a body read error instead of
-  calling `require.NoError` in the HTTP handler. A fatal assertion must run
-  on the test goroutine. The test also closes the server with `t.Cleanup`
-  to release its listener.
