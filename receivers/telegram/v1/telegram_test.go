@@ -645,3 +645,66 @@ func TestShortenCaptionCountsUnicodeCodePoints(t *testing.T) {
 		}
 	}
 }
+
+func TestNotify_MarkdownCaptionUsesTelegramLengthValidation(t *testing.T) {
+	longLink := "[Details](https://example.com/" + strings.Repeat("x", 1024) + ")"
+	for _, mode := range []string{"Markdown", "MarkdownV2"} {
+		for _, tc := range []struct {
+			name       string
+			err        error
+			secondCall string
+		}{
+			{name: "formatted caption accepted"},
+			{
+				name:       "caption rejected for length",
+				err:        &receivers.WebhookResponseError{StatusCode: 400, Body: `{"description":"Bad Request: message caption is too long"}`},
+				secondCall: "/sendPhoto",
+			},
+			{
+				name:       "ambiguous network error",
+				err:        errors.New("connection closed"),
+				secondCall: "/sendMessage",
+			},
+		} {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				sender := receivers.NewMockWebhookSender()
+				sender.SendWebhookFunc = func(_ context.Context, cmd *receivers.SendWebhookSettings) error {
+					if strings.Contains(cmd.Body, longLink) && strings.HasSuffix(cmd.URL, "/sendPhoto") {
+						return tc.err
+					}
+					return nil
+				}
+				n := &Notifier{
+					Base:     receivers.NewBase(receivers.Metadata{}, log.NewNopLogger()),
+					ns:       sender,
+					tmpl:     templates.ForTests(t),
+					images:   images.NewFakeProviderWithFile(t, 1),
+					settings: Config{BotToken: "token", ChatID: "1234", Message: longLink, ParseMode: mode, SendMessageAsCaption: true},
+				}
+				ctx := notify.WithGroupLabels(notify.WithGroupKey(context.Background(), "key"), model.LabelSet{})
+				ok, err := n.Notify(ctx, &types.Alert{Alert: model.Alert{
+					Labels:      model.LabelSet{"alertname": "alert1"},
+					Annotations: model.LabelSet{"__alertImageToken__": "test-image-1"},
+				}})
+				require.NoError(t, err)
+				require.True(t, ok)
+				require.NotEmpty(t, sender.Calls)
+				first := sender.Calls[0].Args[2].(*receivers.SendWebhookSettings)
+				assert.True(t, strings.HasSuffix(first.URL, "/sendPhoto"))
+				assert.Contains(t, first.Body, longLink)
+				assert.Contains(t, first.Body, `name="parse_mode"`+"\r\n\r\n"+mode)
+				if tc.secondCall == "" {
+					require.Len(t, sender.Calls, 1)
+					return
+				}
+				require.Len(t, sender.Calls, 2)
+				second := sender.Calls[1].Args[2].(*receivers.SendWebhookSettings)
+				assert.True(t, strings.HasSuffix(second.URL, tc.secondCall))
+				if tc.secondCall == "/sendPhoto" {
+					assert.NotContains(t, second.Body, `name="parse_mode"`)
+					assert.Contains(t, second.Body, "alert1")
+				}
+			})
+		}
+	}
+}

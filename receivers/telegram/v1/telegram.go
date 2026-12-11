@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime/multipart"
+	"net/http"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -140,29 +142,16 @@ func (tn *Notifier) notifyWithCaption(ctx context.Context, l log.Logger, alerts 
 		if len(attachments) > 1 {
 			caption = fmt.Sprintf("Screenshot %d of %d\n%s", index+1, len(attachments), caption)
 		}
-		caption, parseMode := shortenCaption(caption, msg["parse_mode"], captionAlerts)
-		msg["parse_mode"] = parseMode
-		if strings.TrimSpace(caption) == "" {
-			caption = "Grafana alert"
-		}
-		cmd, err := tn.newWebhookSyncCmd("sendPhoto", func(w *multipart.Writer) error {
-			if err := tn.writeTelegramImage(ctx, w, attachment.image); err != nil {
-				return err
+		parseMode := msg["parse_mode"]
+		if isMarkdown(parseMode) && len(caption) <= 32768 {
+			err = tn.sendCaptionedPhoto(ctx, l, attachment.image, caption, parseMode, msg["protect_content"])
+			if isCaptionTooLong(err) {
+				caption, parseMode = shortenCaption(caption, parseMode, captionAlerts)
+				err = tn.sendCaptionedPhoto(ctx, l, attachment.image, caption, parseMode, msg["protect_content"])
 			}
-			if err := w.WriteField("caption", caption); err != nil {
-				return err
-			}
-			for _, key := range []string{"parse_mode", "protect_content"} {
-				if value := msg[key]; value != "" {
-					if err := w.WriteField(key, value); err != nil {
-						return err
-					}
-				}
-			}
-			return nil
-		})
-		if err == nil {
-			err = tn.ns.SendWebhook(ctx, l, cmd)
+		} else {
+			caption, parseMode = shortenCaption(caption, parseMode, captionAlerts)
+			err = tn.sendCaptionedPhoto(ctx, l, attachment.image, caption, parseMode, msg["protect_content"])
 		}
 		if err != nil {
 			_ = level.Warn(l).Log("msg", "Telegram photo failed; sending alert text", "error", err)
@@ -201,9 +190,54 @@ func selectAlerts(ctx context.Context, alerts []*types.Alert, indices []int) (co
 	return context.WithValue(ctx, receivers.ExtraDataKey, selectedExtra), selected
 }
 
+func isMarkdown(parseMode string) bool {
+	return parseMode == "Markdown" || parseMode == "MarkdownV2"
+}
+
+func isCaptionTooLong(err error) bool {
+	var response *receivers.WebhookResponseError
+	if !errors.As(err, &response) || response.StatusCode != http.StatusBadRequest {
+		return false
+	}
+	var telegramError struct {
+		Description string `json:"description"`
+	}
+	if json.Unmarshal([]byte(response.Body), &telegramError) != nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(telegramError.Description), "caption is too long")
+}
+
+func (tn *Notifier) sendCaptionedPhoto(ctx context.Context, l log.Logger, image images.Image, caption, parseMode, protectContent string) error {
+	if strings.TrimSpace(caption) == "" {
+		caption = "Grafana alert"
+	}
+	cmd, err := tn.newWebhookSyncCmd("sendPhoto", func(w *multipart.Writer) error {
+		if err := tn.writeTelegramImage(ctx, w, image); err != nil {
+			return err
+		}
+		if err := w.WriteField("caption", caption); err != nil {
+			return err
+		}
+		if parseMode != "" {
+			if err := w.WriteField("parse_mode", parseMode); err != nil {
+				return err
+			}
+		}
+		if protectContent != "" {
+			return w.WriteField("protect_content", protectContent)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return tn.ns.SendWebhook(ctx, l, cmd)
+}
+
 // Telegram measures the caption in Unicode code points after parsing entities.
 func shortenCaption(caption, parseMode string, alerts []*types.Alert) (string, string) {
-	if utf8.RuneCountInString(caption) <= telegramMaxCaptionLenRunes {
+	if !isMarkdown(parseMode) && utf8.RuneCountInString(caption) <= telegramMaxCaptionLenRunes {
 		return caption, parseMode
 	}
 	switch parseMode {
