@@ -718,3 +718,49 @@ func TestNotify_MarkdownCaptionUsesTelegramLengthValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestNotify_MarkdownParseErrorRecoversPhotoAndGroupedText(t *testing.T) {
+	sender := receivers.NewMockWebhookSender()
+	rejection := &receivers.WebhookResponseError{
+		StatusCode: 400,
+		Body:       `{"description":"Bad Request: can't parse entities: unclosed markup"}`,
+	}
+	sender.SendWebhookFunc = func(_ context.Context, cmd *receivers.SendWebhookSettings) error {
+		if strings.Contains(cmd.Body, `name="parse_mode"`) {
+			return rejection
+		}
+		return nil
+	}
+	n := &Notifier{
+		Base:   receivers.NewBase(receivers.Metadata{}, log.NewNopLogger()),
+		ns:     sender,
+		tmpl:   templates.ForTests(t),
+		images: images.NewFakeProviderWithFile(t, 1),
+		settings: Config{
+			BotToken:             "token",
+			ChatID:               "1234",
+			Message:              "*" + strings.Repeat("x", 1024),
+			ParseMode:            "MarkdownV2",
+			SendMessageAsCaption: true,
+		},
+	}
+	ctx := notify.WithGroupLabels(notify.WithGroupKey(context.Background(), "key"), model.LabelSet{})
+	ok, err := n.Notify(ctx,
+		&types.Alert{Alert: model.Alert{Labels: model.LabelSet{"alertname": "photo-alert"}, Annotations: model.LabelSet{"__alertImageToken__": "test-image-1"}}},
+		&types.Alert{Alert: model.Alert{Labels: model.LabelSet{"alertname": "text-alert-one"}}},
+		&types.Alert{Alert: model.Alert{Labels: model.LabelSet{"alertname": "text-alert-two"}}},
+	)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Len(t, sender.Calls, 4)
+	photo := sender.Calls[1].Args[2].(*receivers.SendWebhookSettings)
+	assert.True(t, strings.HasSuffix(photo.URL, "/sendPhoto"))
+	assert.NotContains(t, photo.Body, `name="parse_mode"`)
+	assert.Contains(t, photo.Body, "photo-alert")
+	fallback := sender.Calls[3].Args[2].(*receivers.SendWebhookSettings)
+	assert.True(t, strings.HasSuffix(fallback.URL, "/sendMessage"))
+	assert.NotContains(t, fallback.Body, `name="parse_mode"`)
+	assert.NotContains(t, fallback.Body, "photo-alert")
+	assert.Contains(t, fallback.Body, "text-alert-one")
+	assert.Contains(t, fallback.Body, "text-alert-two")
+}

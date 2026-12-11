@@ -194,18 +194,22 @@ func isMarkdown(parseMode string) bool {
 	return parseMode == "Markdown" || parseMode == "MarkdownV2"
 }
 
-func isCaptionFormattingRejected(err error) bool {
+func telegramBadRequestDescription(err error) string {
 	var response *receivers.WebhookResponseError
 	if !errors.As(err, &response) || response.StatusCode != http.StatusBadRequest {
-		return false
+		return ""
 	}
 	var telegramError struct {
 		Description string `json:"description"`
 	}
 	if json.Unmarshal([]byte(response.Body), &telegramError) != nil {
-		return false
+		return ""
 	}
-	description := strings.ToLower(telegramError.Description)
+	return strings.ToLower(telegramError.Description)
+}
+
+func isCaptionFormattingRejected(err error) bool {
+	description := telegramBadRequestDescription(err)
 	return strings.Contains(description, "caption is too long") || strings.Contains(description, "can't parse entities")
 }
 
@@ -263,28 +267,44 @@ func shortenCaption(caption, parseMode string, alerts []*types.Alert) (string, s
 		if prefix, _, ok := strings.Cut(caption, "\n"); ok && strings.HasPrefix(prefix, "Screenshot ") {
 			fmt.Fprintln(&text, prefix)
 		}
-		for _, alert := range alerts {
-			fmt.Fprintf(&text, "%s · %s\n", alert.Status(), alert.Name())
-			for _, detail := range []string{
-				string(alert.Annotations["summary"]), string(alert.Annotations["value"]), alert.GeneratorURL,
-			} {
-				if detail != "" {
-					fmt.Fprintln(&text, detail)
-				}
-			}
-		}
+		text.WriteString(plainAlertSummary(alerts))
 		caption = text.String()
 	}
 	caption, _ = receivers.TruncateInRunes(caption, telegramMaxCaptionLenRunes)
 	return caption, ""
 }
 
-func (tn *Notifier) sendAlertText(ctx context.Context, l log.Logger, alerts []*types.Alert) error {
-	cmd, err := tn.newWebhookSyncCmd("sendMessage", func(w *multipart.Writer) error {
-		msg, err := tn.buildTelegramMessage(ctx, alerts, l, telegramMaxMessageLenRunes)
-		if err != nil {
-			return err
+func plainAlertSummary(alerts []*types.Alert) string {
+	var text strings.Builder
+	for _, alert := range alerts {
+		fmt.Fprintf(&text, "%s · %s\n", alert.Status(), alert.Name())
+		for _, detail := range []string{
+			string(alert.Annotations["summary"]), string(alert.Annotations["value"]), alert.GeneratorURL,
+		} {
+			if detail != "" {
+				fmt.Fprintln(&text, detail)
+			}
 		}
+	}
+	return text.String()
+}
+
+func (tn *Notifier) sendAlertText(ctx context.Context, l log.Logger, alerts []*types.Alert) error {
+	msg, err := tn.buildTelegramMessage(ctx, alerts, l, telegramMaxMessageLenRunes)
+	if err != nil {
+		return err
+	}
+	err = tn.sendTextMessage(ctx, l, msg)
+	if msg["parse_mode"] == "" || !strings.Contains(telegramBadRequestDescription(err), "can't parse entities") {
+		return err
+	}
+	msg["text"], _ = receivers.TruncateInRunes(plainAlertSummary(alerts), telegramMaxMessageLenRunes)
+	delete(msg, "parse_mode")
+	return tn.sendTextMessage(ctx, l, msg)
+}
+
+func (tn *Notifier) sendTextMessage(ctx context.Context, l log.Logger, msg map[string]string) error {
+	cmd, err := tn.newWebhookSyncCmd("sendMessage", func(w *multipart.Writer) error {
 		for key, value := range msg {
 			if err := w.WriteField(key, value); err != nil {
 				return err
