@@ -661,6 +661,16 @@ func TestNotify_MarkdownCaptionUsesTelegramLengthValidation(t *testing.T) {
 				secondCall: "/sendPhoto",
 			},
 			{
+				name:       "caption rejected for invalid markup",
+				err:        &receivers.WebhookResponseError{StatusCode: 400, Body: `{"description":"Bad Request: can't parse entities: Can't find end of the entity"}`},
+				secondCall: "/sendPhoto",
+			},
+			{
+				name:       "unrelated bad request",
+				err:        &receivers.WebhookResponseError{StatusCode: 400, Body: `{"description":"Bad Request: chat not found"}`},
+				secondCall: "/sendMessage",
+			},
+			{
 				name:       "ambiguous network error",
 				err:        errors.New("connection closed"),
 				secondCall: "/sendMessage",

@@ -145,7 +145,7 @@ func (tn *Notifier) notifyWithCaption(ctx context.Context, l log.Logger, alerts 
 		parseMode := msg["parse_mode"]
 		if isMarkdown(parseMode) && len(caption) <= 32768 {
 			err = tn.sendCaptionedPhoto(ctx, l, attachment.image, caption, parseMode, msg["protect_content"])
-			if isCaptionTooLong(err) {
+			if isCaptionFormattingRejected(err) {
 				caption, parseMode = shortenCaption(caption, parseMode, captionAlerts)
 				err = tn.sendCaptionedPhoto(ctx, l, attachment.image, caption, parseMode, msg["protect_content"])
 			}
@@ -194,7 +194,7 @@ func isMarkdown(parseMode string) bool {
 	return parseMode == "Markdown" || parseMode == "MarkdownV2"
 }
 
-func isCaptionTooLong(err error) bool {
+func isCaptionFormattingRejected(err error) bool {
 	var response *receivers.WebhookResponseError
 	if !errors.As(err, &response) || response.StatusCode != http.StatusBadRequest {
 		return false
@@ -205,7 +205,8 @@ func isCaptionTooLong(err error) bool {
 	if json.Unmarshal([]byte(response.Body), &telegramError) != nil {
 		return false
 	}
-	return strings.Contains(strings.ToLower(telegramError.Description), "caption is too long")
+	description := strings.ToLower(telegramError.Description)
+	return strings.Contains(description, "caption is too long") || strings.Contains(description, "can't parse entities")
 }
 
 func (tn *Notifier) sendCaptionedPhoto(ctx context.Context, l log.Logger, image images.Image, caption, parseMode, protectContent string) error {
