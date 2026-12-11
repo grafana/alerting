@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -173,11 +174,11 @@ func (tn *Notifier) notifyWithCaption(ctx context.Context, l log.Logger, alerts 
 		err := tn.sendAlertText(ctx, l, alerts)
 		return err == nil, err
 	}
-	for _, index := range textOnly {
-		textCtx, textAlerts := selectAlerts(ctx, alerts, []int{index})
-		if err := tn.sendAlertText(textCtx, l, textAlerts); err != nil {
-			return false, err
-		}
+	if len(textOnly) > 0 {
+		slices.Sort(textOnly)
+		textCtx, textAlerts := selectAlerts(ctx, alerts, textOnly)
+		err := tn.sendAlertText(textCtx, l, textAlerts)
+		return err == nil, err
 	}
 	return true, nil
 }

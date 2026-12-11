@@ -498,7 +498,7 @@ func TestNotify_SendMessageAsCaptionFallsBackOnError(t *testing.T) {
 			settings: Config{
 				BotToken:             "token",
 				ChatID:               "1234",
-				Message:              "Alert with screenshot",
+				Message:              `{{ range .Alerts }}{{ .Labels.alertname }}:{{ printf "%s" .ExtraData }} {{ end }}`,
 				SendMessageAsCaption: true,
 			},
 			images: images.NewFakeProviderWithFile(t, 2),
@@ -516,9 +516,11 @@ func TestNotify_SendMessageAsCaptionFallsBackOnError(t *testing.T) {
 				Labels:      model.LabelSet{"alertname": "alert2"},
 				Annotations: model.LabelSet{"__alertImageToken__": "test-image-2"},
 			},
-		}}
+		}, {Alert: model.Alert{Labels: model.LabelSet{"alertname": "alert3"}}}}
 		ctx := notify.WithGroupKey(context.Background(), "alertname")
 		ctx = notify.WithGroupLabels(ctx, model.LabelSet{"alertname": ""})
+
+		ctx = context.WithValue(ctx, receivers.ExtraDataKey, []json.RawMessage{json.RawMessage(`"one"`), json.RawMessage(`"two"`), json.RawMessage(`"three"`)})
 
 		recoverable, err := notifier.Notify(ctx, alerts...)
 
@@ -528,6 +530,8 @@ func TestNotify_SendMessageAsCaptionFallsBackOnError(t *testing.T) {
 		require.Equal(t, "https://api.telegram.org/bottoken/sendPhoto", sender.Calls[0].Args[2].(*receivers.SendWebhookSettings).URL)
 		require.Equal(t, "https://api.telegram.org/bottoken/sendPhoto", sender.Calls[1].Args[2].(*receivers.SendWebhookSettings).URL)
 		require.Equal(t, "https://api.telegram.org/bottoken/sendMessage", sender.Calls[2].Args[2].(*receivers.SendWebhookSettings).URL)
+		assert.Contains(t, sender.Calls[1].Args[2].(*receivers.SendWebhookSettings).Body, `alert2:"two"`)
+		assert.Contains(t, sender.Calls[2].Args[2].(*receivers.SendWebhookSettings).Body, `alert1:"one" alert3:"three"`)
 	})
 }
 
