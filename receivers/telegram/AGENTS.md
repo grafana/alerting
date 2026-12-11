@@ -12,6 +12,11 @@
   because the fork resolves it before conversion.
 - Do not expose `bot_token_file` or `chat_id_file` in Grafana settings. Import
   rejects file references that do not survive the receiver comparison.
+- The fork resolves an omitted `api_url` from the global Telegram URL before
+  constructing the notifier. Grafana can load v0 settings without that step.
+  The local config loaders default an omitted `api_url` to
+  `https://api.telegram.org`, reject explicit `null`, and preserve an explicit
+  URL, including one resolved during import. The notifier expects a non-nil URL.
 - Keep the local HTTP client without the fork tracing transport. Keep the local
   logger and `SendResolved` interface.
 - Redact the request URL from Telegram v0 send errors. Reuse the local HTTP
