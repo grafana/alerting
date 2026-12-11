@@ -371,6 +371,26 @@ func TestNotify_SendCaptionedPhotos(t *testing.T) {
 			photos: true,
 		},
 		{
+			name:    "alerts share one screenshot",
+			message: "{{ range .Alerts }}{{ .Labels.alertname }}{{ end }}",
+			alerts: []*types.Alert{
+				{
+					Alert: model.Alert{
+						Labels:      model.LabelSet{"alertname": "alert1"},
+						Annotations: model.LabelSet{"__alertImageToken__": "test-image-1"},
+					},
+				},
+				{
+					Alert: model.Alert{
+						Labels:      model.LabelSet{"alertname": "alert2"},
+						Annotations: model.LabelSet{"__alertImageToken__": "test-image-1"},
+					},
+				},
+			},
+			calls:  1,
+			photos: true,
+		},
+		{
 			name:    "notification has no image",
 			message: "No screenshot",
 			alerts: []*types.Alert{{
@@ -455,7 +475,7 @@ func TestNotify_SendMessageAsCaptionFallsBackOnError(t *testing.T) {
 	t.Run("when sendPhoto fails", func(t *testing.T) {
 		sender := receivers.NewMockWebhookSender()
 		sender.SendWebhookFunc = func(_ context.Context, cmd *receivers.SendWebhookSettings) error {
-			if strings.HasSuffix(cmd.URL, "/sendPhoto") {
+			if strings.HasSuffix(cmd.URL, "/sendPhoto") && strings.Contains(cmd.Body, `filename="test-image-1.jpg"`) {
 				return errors.New("sendPhoto failed")
 			}
 			return nil
@@ -468,7 +488,7 @@ func TestNotify_SendMessageAsCaptionFallsBackOnError(t *testing.T) {
 				Message:              "Alert with screenshot",
 				SendMessageAsCaption: true,
 			},
-			images: images.NewFakeProviderWithFile(t, 1),
+			images: images.NewFakeProviderWithFile(t, 2),
 			ns:     sender,
 			tmpl:   templates.ForTests(t),
 		}
@@ -478,6 +498,11 @@ func TestNotify_SendMessageAsCaptionFallsBackOnError(t *testing.T) {
 				Labels:      model.LabelSet{"alertname": "alert1"},
 				Annotations: model.LabelSet{"__alertImageToken__": "test-image-1"},
 			},
+		}, {
+			Alert: model.Alert{
+				Labels:      model.LabelSet{"alertname": "alert2"},
+				Annotations: model.LabelSet{"__alertImageToken__": "test-image-2"},
+			},
 		}}
 		ctx := notify.WithGroupKey(context.Background(), "alertname")
 		ctx = notify.WithGroupLabels(ctx, model.LabelSet{"alertname": ""})
@@ -486,9 +511,10 @@ func TestNotify_SendMessageAsCaptionFallsBackOnError(t *testing.T) {
 
 		require.NoError(t, err)
 		require.True(t, recoverable)
-		require.Len(t, sender.Calls, 2)
+		require.Len(t, sender.Calls, 3)
 		require.Equal(t, "https://api.telegram.org/bottoken/sendPhoto", sender.Calls[0].Args[2].(*receivers.SendWebhookSettings).URL)
-		require.Equal(t, "https://api.telegram.org/bottoken/sendMessage", sender.Calls[1].Args[2].(*receivers.SendWebhookSettings).URL)
+		require.Equal(t, "https://api.telegram.org/bottoken/sendPhoto", sender.Calls[1].Args[2].(*receivers.SendWebhookSettings).URL)
+		require.Equal(t, "https://api.telegram.org/bottoken/sendMessage", sender.Calls[2].Args[2].(*receivers.SendWebhookSettings).URL)
 	})
 }
 
