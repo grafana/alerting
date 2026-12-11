@@ -615,3 +615,41 @@ Labels:
 		})
 	}
 }
+
+func TestTemplateExternalURLWarning(t *testing.T) {
+	am, _ := setupAMTest(t)
+	cfg, err := templates.NewConfig("grafana", "http://localhost:3000/", "", templates.DefaultLimits)
+	require.NoError(t, err)
+	am.templates, err = templates.NewFactory(nil, cfg, log.NewNopLogger())
+	require.NoError(t, err)
+	const bad = `{{ define "link" }}{{ .ExternalURL }}/alerting/list{{ end }}`
+
+	t.Run("warns and still renders", func(t *testing.T) {
+		res, err := am.TestTemplate(context.Background(), TestTemplatesConfigBodyParams{
+			Alerts: []*amv2.PostableAlert{&simpleAlert}, Name: "link", Template: bad,
+		})
+		require.NoError(t, err)
+		require.Len(t, res.Results, 1)
+		assert.Contains(t, res.Results[0].Text, "/alerting/list")
+		require.Len(t, res.Warnings, 1)
+		assert.Equal(t, "link", res.Warnings[0].Name)
+		assert.Contains(t, res.Warnings[0].Message, "{{ .ExternalURL }}alerting/list")
+		assert.Empty(t, res.Errors)
+	})
+
+	t.Run("skip flag", func(t *testing.T) {
+		res, err := am.TestTemplate(context.Background(), TestTemplatesConfigBodyParams{
+			Alerts: []*amv2.PostableAlert{&simpleAlert}, Name: "link", Template: bad, SkipExternalURLCheck: true,
+		})
+		require.NoError(t, err)
+		assert.Empty(t, res.Warnings)
+	})
+
+	t.Run("mimir kind", func(t *testing.T) {
+		res, err := am.TestTemplate(context.Background(), TestTemplatesConfigBodyParams{
+			Alerts: []*amv2.PostableAlert{&simpleAlert}, Name: "link", Template: bad, Kind: templates.MimirKind,
+		})
+		require.NoError(t, err)
+		assert.Empty(t, res.Warnings)
+	})
+}
