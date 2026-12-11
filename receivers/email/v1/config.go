@@ -29,7 +29,7 @@ func NewConfig(jsonData json.RawMessage, _ receivers.DecryptFunc) (Config, error
 	if err != nil {
 		return Config{}, fmt.Errorf("failed to unmarshal settings: %w", err)
 	}
-	if settings.Addresses == nil {
+	if len(settings.Addresses) == 0 {
 		return Config{}, errors.New("could not find addresses in settings")
 	}
 	for i, address := range settings.Addresses {

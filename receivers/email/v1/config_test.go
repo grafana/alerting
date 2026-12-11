@@ -40,9 +40,14 @@ func TestNewConfig(t *testing.T) {
 			expectedInitError: `could not find addresses in settings`,
 		},
 		{
-			name:           "Delimiter-only addresses remain accepted",
-			settings:       `{"addresses":",;\n"}`,
-			expectedConfig: Config{Addresses: receivers.DelimitedStrings{}, Subject: templates.DefaultMessageTitleEmbed},
+			name:              "Delimiter-only addresses are rejected",
+			settings:          `{"addresses":",;\n"}`,
+			expectedInitError: `could not find addresses in settings`,
+		},
+		{
+			name:              "Whitespace-only addresses are rejected",
+			settings:          `{"addresses":" \t\u00a0"}`,
+			expectedInitError: `could not find addresses in settings`,
 		},
 		{
 			name:           "Whitespace-only entries are skipped and addresses are trimmed",
