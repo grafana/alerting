@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -327,7 +328,7 @@ func TestNotify_SendMessageAsCaption(t *testing.T) {
 	}, data)
 }
 
-func TestNotify_SendMessageAsCaptionFallsBack(t *testing.T) {
+func TestNotify_SendCaptionedPhotos(t *testing.T) {
 	tmpl := templates.ForTests(t)
 	provider := images.NewFakeProviderWithFile(t, 2)
 	cases := []struct {
@@ -335,21 +336,33 @@ func TestNotify_SendMessageAsCaptionFallsBack(t *testing.T) {
 		message string
 		alerts  []*types.Alert
 		calls   int
+		photos  bool
 	}{
 		{
+			name:    "default template keeps alert details when shortened",
+			message: templates.DefaultMessageEmbed,
+			alerts: []*types.Alert{{Alert: model.Alert{
+				Labels:      model.LabelSet{"alertname": "alert1"},
+				Annotations: model.LabelSet{"__alertImageToken__": "test-image-1", "summary": model.LabelValue(strings.Repeat("x", 1024))},
+			}}},
+			calls:  1,
+			photos: true,
+		},
+		{
 			name:    "message exceeds caption limit",
-			message: strings.Repeat("x", telegramMaxCaptionLenRunes+1),
+			message: strings.Repeat("🚨", telegramMaxCaptionLenRunes+1),
 			alerts: []*types.Alert{{
 				Alert: model.Alert{
 					Labels:      model.LabelSet{"alertname": "alert1"},
 					Annotations: model.LabelSet{"__alertImageToken__": "test-image-1"},
 				},
 			}},
-			calls: 2,
+			calls:  1,
+			photos: true,
 		},
 		{
 			name:    "notification has multiple images",
-			message: "Multiple screenshots",
+			message: "{{ range .Alerts }}{{ .Labels.alertname }}{{ end }}",
 			alerts: []*types.Alert{
 				{
 					Alert: model.Alert{
@@ -364,7 +377,28 @@ func TestNotify_SendMessageAsCaptionFallsBack(t *testing.T) {
 					},
 				},
 			},
-			calls: 3,
+			calls:  2,
+			photos: true,
+		},
+		{
+			name:    "alerts share one screenshot",
+			message: "{{ range .Alerts }}{{ .Labels.alertname }}{{ end }}",
+			alerts: []*types.Alert{
+				{
+					Alert: model.Alert{
+						Labels:      model.LabelSet{"alertname": "alert1"},
+						Annotations: model.LabelSet{"__alertImageToken__": "test-image-1"},
+					},
+				},
+				{
+					Alert: model.Alert{
+						Labels:      model.LabelSet{"alertname": "alert2"},
+						Annotations: model.LabelSet{"__alertImageToken__": "test-image-1"},
+					},
+				},
+			},
+			calls:  1,
+			photos: true,
 		},
 		{
 			name:    "notification has no image",
@@ -399,7 +433,21 @@ func TestNotify_SendMessageAsCaptionFallsBack(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, recoverable)
 			require.Len(t, notificationService.WebhookCalls, tc.calls)
-			assert.Equal(t, "https://api.telegram.org/bot"+n.settings.BotToken+"/sendMessage", notificationService.WebhookCalls[0].URL)
+			for index, call := range notificationService.WebhookCalls {
+				if !tc.photos {
+					assert.True(t, strings.HasSuffix(call.URL, "/sendMessage"))
+					continue
+				}
+				assert.True(t, strings.HasSuffix(call.URL, "/sendPhoto"))
+				assert.Equal(t, 1, strings.Count(call.Body, `name="photo"; filename=`))
+				assert.Contains(t, call.Body, `name="caption"`)
+				if tc.message == templates.DefaultMessageEmbed {
+					assert.Contains(t, call.Body, "alert1")
+				}
+				if tc.calls == 2 {
+					assert.Contains(t, call.Body, fmt.Sprintf("Screenshot %d of 2\nalert%d", index+1, index+1))
+				}
+			}
 		})
 	}
 }
@@ -440,7 +488,7 @@ func TestNotify_SendMessageAsCaptionFallsBackOnError(t *testing.T) {
 	t.Run("when sendPhoto fails", func(t *testing.T) {
 		sender := receivers.NewMockWebhookSender()
 		sender.SendWebhookFunc = func(_ context.Context, cmd *receivers.SendWebhookSettings) error {
-			if strings.HasSuffix(cmd.URL, "/sendPhoto") {
+			if strings.HasSuffix(cmd.URL, "/sendPhoto") && strings.Contains(cmd.Body, `filename="test-image-1.jpg"`) {
 				return errors.New("sendPhoto failed")
 			}
 			return nil
@@ -450,10 +498,10 @@ func TestNotify_SendMessageAsCaptionFallsBackOnError(t *testing.T) {
 			settings: Config{
 				BotToken:             "token",
 				ChatID:               "1234",
-				Message:              "Alert with screenshot",
+				Message:              `{{ range .Alerts }}{{ .Labels.alertname }}:{{ printf "%s" .ExtraData }} {{ end }}`,
 				SendMessageAsCaption: true,
 			},
-			images: images.NewFakeProviderWithFile(t, 1),
+			images: images.NewFakeProviderWithFile(t, 2),
 			ns:     sender,
 			tmpl:   templates.ForTests(t),
 		}
@@ -463,9 +511,16 @@ func TestNotify_SendMessageAsCaptionFallsBackOnError(t *testing.T) {
 				Labels:      model.LabelSet{"alertname": "alert1"},
 				Annotations: model.LabelSet{"__alertImageToken__": "test-image-1"},
 			},
-		}}
+		}, {
+			Alert: model.Alert{
+				Labels:      model.LabelSet{"alertname": "alert2"},
+				Annotations: model.LabelSet{"__alertImageToken__": "test-image-2"},
+			},
+		}, {Alert: model.Alert{Labels: model.LabelSet{"alertname": "alert3"}}}}
 		ctx := notify.WithGroupKey(context.Background(), "alertname")
 		ctx = notify.WithGroupLabels(ctx, model.LabelSet{"alertname": ""})
+
+		ctx = context.WithValue(ctx, receivers.ExtraDataKey, []json.RawMessage{json.RawMessage(`"one"`), json.RawMessage(`"two"`), json.RawMessage(`"three"`)})
 
 		recoverable, err := notifier.Notify(ctx, alerts...)
 
@@ -473,8 +528,10 @@ func TestNotify_SendMessageAsCaptionFallsBackOnError(t *testing.T) {
 		require.True(t, recoverable)
 		require.Len(t, sender.Calls, 3)
 		require.Equal(t, "https://api.telegram.org/bottoken/sendPhoto", sender.Calls[0].Args[2].(*receivers.SendWebhookSettings).URL)
-		require.Equal(t, "https://api.telegram.org/bottoken/sendMessage", sender.Calls[1].Args[2].(*receivers.SendWebhookSettings).URL)
-		require.Equal(t, "https://api.telegram.org/bottoken/sendPhoto", sender.Calls[2].Args[2].(*receivers.SendWebhookSettings).URL)
+		require.Equal(t, "https://api.telegram.org/bottoken/sendPhoto", sender.Calls[1].Args[2].(*receivers.SendWebhookSettings).URL)
+		require.Equal(t, "https://api.telegram.org/bottoken/sendMessage", sender.Calls[2].Args[2].(*receivers.SendWebhookSettings).URL)
+		assert.Contains(t, sender.Calls[1].Args[2].(*receivers.SendWebhookSettings).Body, `alert2:"two"`)
+		assert.Contains(t, sender.Calls[2].Args[2].(*receivers.SendWebhookSettings).Body, `alert1:"one" alert3:"three"`)
 	})
 }
 
@@ -536,4 +593,174 @@ func TestNotify_ExtraData(t *testing.T) {
 	require.Contains(t, notificationService.Webhook.Body, "customField")
 	require.Contains(t, notificationService.Webhook.Body, "customValue1")
 	require.Contains(t, notificationService.Webhook.Body, "customValue2")
+}
+
+func TestShortenCaptionPreservesAlertDetails(t *testing.T) {
+	header := "Firing\n\nAlert: Service down\nValue: 0\n"
+	caption, mode := shortenCaption(header+strings.Repeat("x", 1024), "", nil)
+	assert.Contains(t, caption, "Alert: Service down\nValue: 0")
+	assert.Empty(t, mode)
+
+	formatted := `<b>Alert: Service down</b> <a href="https://example.com/` + strings.Repeat("x", 1024) + `">Details</a>`
+	caption, mode = shortenCaption(formatted, "HTML", nil)
+	assert.Equal(t, formatted, caption)
+	assert.Equal(t, "HTML", mode)
+
+	caption, mode = shortenCaption("<b>Service &amp; health</b>"+strings.Repeat("x", 1024), "HTML", nil)
+	assert.Contains(t, caption, "Service & health")
+	assert.NotContains(t, caption, "<b>")
+	assert.Empty(t, mode)
+}
+
+func TestSelectAlertsPreservesEnrichment(t *testing.T) {
+	alerts := []*types.Alert{{}, {}, {}}
+	extra := []json.RawMessage{json.RawMessage(`"first"`), json.RawMessage(`"second"`), json.RawMessage(`"third"`)}
+	ctx := context.WithValue(context.Background(), receivers.ExtraDataKey, extra)
+	selectedCtx, selected := selectAlerts(ctx, alerts, []int{2, 0})
+	require.Equal(t, []*types.Alert{alerts[2], alerts[0]}, selected)
+	got, _ := receivers.GetExtraDataFromContext(selectedCtx)
+	assert.Equal(t, []json.RawMessage{extra[2], extra[0]}, got)
+
+	ctx = context.WithValue(context.Background(), receivers.ExtraDataKey, extra[:2])
+	selectedCtx, _ = selectAlerts(ctx, alerts, []int{2, 0})
+	got, _ = receivers.GetExtraDataFromContext(selectedCtx)
+	assert.Empty(t, got)
+}
+
+func TestShortenCaptionCountsUnicodeCodePoints(t *testing.T) {
+	limit := telegramMaxCaptionLenRunes
+	for _, prefix := range []string{"", "Screenshot 1 of 2\n"} {
+		for _, overflow := range []int{0, 1} {
+			input := prefix + strings.Repeat("🚨", limit-len(prefix)+overflow)
+			caption, mode := shortenCaption(input, "HTML", nil)
+			assert.Len(t, []rune(caption), limit)
+			assert.True(t, strings.HasPrefix(caption, prefix))
+			if overflow == 0 {
+				assert.Equal(t, input, caption)
+				assert.Equal(t, "HTML", mode)
+			} else {
+				assert.Empty(t, mode)
+				assert.True(t, strings.HasSuffix(caption, "…"))
+			}
+		}
+	}
+}
+
+func TestNotify_MarkdownCaptionUsesTelegramLengthValidation(t *testing.T) {
+	longLink := "[Details](https://example.com/" + strings.Repeat("x", 1024) + ")"
+	for _, mode := range []string{"Markdown", "MarkdownV2"} {
+		for _, tc := range []struct {
+			name       string
+			err        error
+			secondCall string
+		}{
+			{name: "formatted caption accepted"},
+			{
+				name:       "caption rejected for length",
+				err:        &receivers.WebhookResponseError{StatusCode: 400, Body: `{"description":"Bad Request: message caption is too long"}`},
+				secondCall: "/sendPhoto",
+			},
+			{
+				name:       "caption rejected for invalid markup",
+				err:        &receivers.WebhookResponseError{StatusCode: 400, Body: `{"description":"Bad Request: can't parse entities: Can't find end of the entity"}`},
+				secondCall: "/sendPhoto",
+			},
+			{
+				name:       "unrelated bad request",
+				err:        &receivers.WebhookResponseError{StatusCode: 400, Body: `{"description":"Bad Request: chat not found"}`},
+				secondCall: "/sendMessage",
+			},
+			{
+				name:       "ambiguous network error",
+				err:        errors.New("connection closed"),
+				secondCall: "/sendMessage",
+			},
+		} {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				sender := receivers.NewMockWebhookSender()
+				sender.SendWebhookFunc = func(_ context.Context, cmd *receivers.SendWebhookSettings) error {
+					if strings.Contains(cmd.Body, longLink) && strings.HasSuffix(cmd.URL, "/sendPhoto") {
+						return tc.err
+					}
+					return nil
+				}
+				n := &Notifier{
+					Base:     receivers.NewBase(receivers.Metadata{}, log.NewNopLogger()),
+					ns:       sender,
+					tmpl:     templates.ForTests(t),
+					images:   images.NewFakeProviderWithFile(t, 1),
+					settings: Config{BotToken: "token", ChatID: "1234", Message: longLink, ParseMode: mode, SendMessageAsCaption: true},
+				}
+				ctx := notify.WithGroupLabels(notify.WithGroupKey(context.Background(), "key"), model.LabelSet{})
+				ok, err := n.Notify(ctx, &types.Alert{Alert: model.Alert{
+					Labels:      model.LabelSet{"alertname": "alert1"},
+					Annotations: model.LabelSet{"__alertImageToken__": "test-image-1"},
+				}})
+				require.NoError(t, err)
+				require.True(t, ok)
+				require.NotEmpty(t, sender.Calls)
+				first := sender.Calls[0].Args[2].(*receivers.SendWebhookSettings)
+				assert.True(t, strings.HasSuffix(first.URL, "/sendPhoto"))
+				assert.Contains(t, first.Body, longLink)
+				assert.Contains(t, first.Body, `name="parse_mode"`+"\r\n\r\n"+mode)
+				if tc.secondCall == "" {
+					require.Len(t, sender.Calls, 1)
+					return
+				}
+				require.Len(t, sender.Calls, 2)
+				second := sender.Calls[1].Args[2].(*receivers.SendWebhookSettings)
+				assert.True(t, strings.HasSuffix(second.URL, tc.secondCall))
+				if tc.secondCall == "/sendPhoto" {
+					assert.NotContains(t, second.Body, `name="parse_mode"`)
+					assert.Contains(t, second.Body, "alert1")
+				}
+			})
+		}
+	}
+}
+
+func TestNotify_MarkdownParseErrorRecoversPhotoAndGroupedText(t *testing.T) {
+	sender := receivers.NewMockWebhookSender()
+	rejection := &receivers.WebhookResponseError{
+		StatusCode: 400,
+		Body:       `{"description":"Bad Request: can't parse entities: unclosed markup"}`,
+	}
+	sender.SendWebhookFunc = func(_ context.Context, cmd *receivers.SendWebhookSettings) error {
+		if strings.Contains(cmd.Body, `name="parse_mode"`) {
+			return rejection
+		}
+		return nil
+	}
+	n := &Notifier{
+		Base:   receivers.NewBase(receivers.Metadata{}, log.NewNopLogger()),
+		ns:     sender,
+		tmpl:   templates.ForTests(t),
+		images: images.NewFakeProviderWithFile(t, 1),
+		settings: Config{
+			BotToken:             "token",
+			ChatID:               "1234",
+			Message:              "*" + strings.Repeat("x", 1024),
+			ParseMode:            "MarkdownV2",
+			SendMessageAsCaption: true,
+		},
+	}
+	ctx := notify.WithGroupLabels(notify.WithGroupKey(context.Background(), "key"), model.LabelSet{})
+	ok, err := n.Notify(ctx,
+		&types.Alert{Alert: model.Alert{Labels: model.LabelSet{"alertname": "photo-alert"}, Annotations: model.LabelSet{"__alertImageToken__": "test-image-1"}}},
+		&types.Alert{Alert: model.Alert{Labels: model.LabelSet{"alertname": "text-alert-one"}}},
+		&types.Alert{Alert: model.Alert{Labels: model.LabelSet{"alertname": "text-alert-two"}}},
+	)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Len(t, sender.Calls, 4)
+	photo := sender.Calls[1].Args[2].(*receivers.SendWebhookSettings)
+	assert.True(t, strings.HasSuffix(photo.URL, "/sendPhoto"))
+	assert.NotContains(t, photo.Body, `name="parse_mode"`)
+	assert.Contains(t, photo.Body, "photo-alert")
+	fallback := sender.Calls[3].Args[2].(*receivers.SendWebhookSettings)
+	assert.True(t, strings.HasSuffix(fallback.URL, "/sendMessage"))
+	assert.NotContains(t, fallback.Body, `name="parse_mode"`)
+	assert.NotContains(t, fallback.Body, "photo-alert")
+	assert.Contains(t, fallback.Body, "text-alert-one")
+	assert.Contains(t, fallback.Body, "text-alert-two")
 }
