@@ -178,6 +178,9 @@ func ConfigReceiverToMimirIntegrations(receiver compat.Receiver) ([]MimirIntegra
 			var elem any
 			item := sliceVal.Index(j)
 			if elemType.Kind() == reflect.Pointer {
+				if iType == schema.EmailType && item.IsNil() {
+					return nil, fmt.Errorf("email [%d]: missing config", j)
+				}
 				elem = item.Elem().Interface()
 			} else {
 				elem = item.Interface()

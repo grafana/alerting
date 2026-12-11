@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 )
 
@@ -239,6 +240,9 @@ func (hp HostPort) MarshalJSON() ([]byte, error) {
 func (hp HostPort) String() string {
 	if hp.Host == "" && hp.Port == "" {
 		return ""
+	}
+	if addr, err := netip.ParseAddr(hp.Host); err == nil && addr.Is6() {
+		return net.JoinHostPort(hp.Host, hp.Port)
 	}
 	return fmt.Sprintf("%s:%s", hp.Host, hp.Port)
 }
