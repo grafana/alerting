@@ -339,6 +339,16 @@ func TestNotify_SendCaptionedPhotos(t *testing.T) {
 		photos  bool
 	}{
 		{
+			name:    "default template keeps alert details when shortened",
+			message: templates.DefaultMessageEmbed,
+			alerts: []*types.Alert{{Alert: model.Alert{
+				Labels:      model.LabelSet{"alertname": "alert1"},
+				Annotations: model.LabelSet{"__alertImageToken__": "test-image-1", "summary": model.LabelValue(strings.Repeat("x", 1024))},
+			}}},
+			calls:  1,
+			photos: true,
+		},
+		{
 			name:    "message exceeds caption limit",
 			message: strings.Repeat("🚨", telegramMaxCaptionLenRunes+1),
 			alerts: []*types.Alert{{
@@ -431,6 +441,9 @@ func TestNotify_SendCaptionedPhotos(t *testing.T) {
 				assert.True(t, strings.HasSuffix(call.URL, "/sendPhoto"))
 				assert.Equal(t, 1, strings.Count(call.Body, `name="photo"; filename=`))
 				assert.Contains(t, call.Body, `name="caption"`)
+				if tc.message == templates.DefaultMessageEmbed {
+					assert.Contains(t, call.Body, "alert1")
+				}
 				if tc.calls == 2 {
 					assert.Contains(t, call.Body, fmt.Sprintf("Screenshot %d of 2\nalert%d", index+1, index+1))
 				}
@@ -576,4 +589,21 @@ func TestNotify_ExtraData(t *testing.T) {
 	require.Contains(t, notificationService.Webhook.Body, "customField")
 	require.Contains(t, notificationService.Webhook.Body, "customValue1")
 	require.Contains(t, notificationService.Webhook.Body, "customValue2")
+}
+
+func TestShortenCaptionPreservesAlertDetails(t *testing.T) {
+	header := "Firing\n\nAlert: Service down\nValue: 0\n"
+	caption, mode := shortenCaption(header+strings.Repeat("x", 1024), "", nil)
+	assert.Contains(t, caption, "Alert: Service down\nValue: 0")
+	assert.Empty(t, mode)
+
+	formatted := `<b>Alert: Service down</b> <a href="https://example.com/` + strings.Repeat("x", 1024) + `">Details</a>`
+	caption, mode = shortenCaption(formatted, "HTML", nil)
+	assert.Equal(t, formatted, caption)
+	assert.Equal(t, "HTML", mode)
+
+	caption, mode = shortenCaption("<b>Service &amp; health</b>"+strings.Repeat("x", 1024), "HTML", nil)
+	assert.Contains(t, caption, "Service & health")
+	assert.NotContains(t, caption, "<b>")
+	assert.Empty(t, mode)
 }

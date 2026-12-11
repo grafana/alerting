@@ -12,6 +12,7 @@ import (
 	"github.com/go-kit/log/level"
 	"github.com/prometheus/alertmanager/notify"
 	"github.com/prometheus/alertmanager/types"
+	"golang.org/x/net/html"
 
 	"github.com/grafana/alerting/images"
 	"github.com/grafana/alerting/receivers"
@@ -61,7 +62,7 @@ func (tn *Notifier) Notify(ctx context.Context, as ...*types.Alert) (bool, error
 
 	// Create the cmd for sendMessage
 	cmd, err := tn.newWebhookSyncCmd("sendMessage", func(w *multipart.Writer) error {
-		msg, err := tn.buildTelegramMessage(ctx, as, l)
+		msg, err := tn.buildTelegramMessage(ctx, as, l, telegramMaxMessageLenRunes)
 		if err != nil {
 			return fmt.Errorf("failed to build message: %w", err)
 		}
@@ -128,7 +129,7 @@ func (tn *Notifier) notifyWithCaption(ctx context.Context, l log.Logger, alerts 
 	}
 
 	for index, attachment := range attachments {
-		msg, err := tn.buildTelegramMessage(ctx, attachment.alerts, l)
+		msg, err := tn.buildTelegramMessage(ctx, attachment.alerts, l, 0)
 		if err != nil {
 			return false, err
 		}
@@ -136,17 +137,8 @@ func (tn *Notifier) notifyWithCaption(ctx context.Context, l log.Logger, alerts 
 		if len(attachments) > 1 {
 			caption = fmt.Sprintf("Screenshot %d of %d\n%s", index+1, len(attachments), caption)
 		}
-		if utf8.RuneCountInString(caption) > telegramMaxCaptionLenRunes {
-			// A shortened caption must not contain partially truncated markup.
-			msg = map[string]string{"text": msg["text"], "protect_content": msg["protect_content"]}
-			detail := strings.SplitN(caption, "\n\n", 2)[0]
-			suffix := "…"
-			if len(attachment.alerts) > 1 {
-				suffix = fmt.Sprintf("…\n%d additional alerts", len(attachment.alerts)-1)
-			}
-			caption, _ = receivers.TruncateInRunes(detail, telegramMaxCaptionLenRunes-utf8.RuneCountInString(suffix))
-			caption += suffix
-		}
+		caption, parseMode := shortenCaption(caption, msg["parse_mode"], attachment.alerts)
+		msg["parse_mode"] = parseMode
 		if strings.TrimSpace(caption) == "" {
 			caption = "Grafana alert"
 		}
@@ -187,9 +179,52 @@ func (tn *Notifier) notifyWithCaption(ctx context.Context, l log.Logger, alerts 
 	return true, nil
 }
 
+// Telegram measures the caption in Unicode code points after parsing entities.
+func shortenCaption(caption, parseMode string, alerts []*types.Alert) (string, string) {
+	if utf8.RuneCountInString(caption) <= telegramMaxCaptionLenRunes {
+		return caption, parseMode
+	}
+	switch parseMode {
+	case "HTML":
+		var text strings.Builder
+		tokens := html.NewTokenizer(strings.NewReader(caption))
+		for {
+			token := tokens.Next()
+			if token == html.ErrorToken {
+				break
+			}
+			if token == html.TextToken {
+				text.Write(tokens.Text())
+			}
+		}
+		if utf8.RuneCountInString(text.String()) <= telegramMaxCaptionLenRunes && len(caption) <= 32768 {
+			return caption, parseMode
+		}
+		caption = text.String()
+	case "Markdown", "MarkdownV2":
+		var text strings.Builder
+		if prefix, _, ok := strings.Cut(caption, "\n"); ok && strings.HasPrefix(prefix, "Screenshot ") {
+			fmt.Fprintln(&text, prefix)
+		}
+		for _, alert := range alerts {
+			fmt.Fprintf(&text, "%s · %s\n", alert.Status(), alert.Name())
+			for _, detail := range []string{
+				string(alert.Annotations["summary"]), string(alert.Annotations["value"]), alert.GeneratorURL,
+			} {
+				if detail != "" {
+					fmt.Fprintln(&text, detail)
+				}
+			}
+		}
+		caption = text.String()
+	}
+	caption, _ = receivers.TruncateInRunes(caption, telegramMaxCaptionLenRunes)
+	return caption, ""
+}
+
 func (tn *Notifier) sendAlertText(ctx context.Context, l log.Logger, alerts []*types.Alert) error {
 	cmd, err := tn.newWebhookSyncCmd("sendMessage", func(w *multipart.Writer) error {
-		msg, err := tn.buildTelegramMessage(ctx, alerts, l)
+		msg, err := tn.buildTelegramMessage(ctx, alerts, l, telegramMaxMessageLenRunes)
 		if err != nil {
 			return err
 		}
@@ -221,7 +256,7 @@ func (tn *Notifier) writeTelegramImage(ctx context.Context, w *multipart.Writer,
 	return nil
 }
 
-func (tn *Notifier) buildTelegramMessage(ctx context.Context, as []*types.Alert, l log.Logger) (map[string]string, error) {
+func (tn *Notifier) buildTelegramMessage(ctx context.Context, as []*types.Alert, l log.Logger, maxRunes int) (map[string]string, error) {
 	var tmplErr error
 	defer func() {
 		if tmplErr != nil {
@@ -233,7 +268,11 @@ func (tn *Notifier) buildTelegramMessage(ctx context.Context, as []*types.Alert,
 
 	receivers.ApplyExtraData(ctx, data.Alerts)
 	// Telegram supports 4096 chars max
-	messageText, truncated := receivers.TruncateInRunes(tmpl(tn.settings.Message), telegramMaxMessageLenRunes)
+	messageText := tmpl(tn.settings.Message)
+	var truncated bool
+	if maxRunes > 0 {
+		messageText, truncated = receivers.TruncateInRunes(messageText, maxRunes)
+	}
 	if truncated {
 		key, err := notify.ExtractGroupKey(ctx)
 		if err != nil {
