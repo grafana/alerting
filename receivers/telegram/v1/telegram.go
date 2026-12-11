@@ -3,6 +3,7 @@ package v1
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"mime/multipart"
 	"strings"
@@ -104,32 +105,33 @@ func (tn *Notifier) Notify(ctx context.Context, as ...*types.Alert) (bool, error
 
 func (tn *Notifier) notifyWithCaption(ctx context.Context, l log.Logger, alerts []*types.Alert) (bool, error) {
 	type attachment struct {
-		image  images.Image
-		alerts []*types.Alert
+		image   images.Image
+		indices []int
 	}
 	var attachments []attachment
-	var textOnly []*types.Alert
+	var textOnly []int
 	byID := make(map[string]int)
-	for _, alert := range alerts {
+	for i, alert := range alerts {
 		found := false
 		// Isolate lookups so an unavailable image cannot hide later screenshots.
 		_ = images.WithStoredImages(ctx, l, tn.images, func(_ int, image images.Image) error {
 			found = true
 			if index, exists := byID[image.ID]; exists && image.ID != "" {
-				attachments[index].alerts = append(attachments[index].alerts, alert)
+				attachments[index].indices = append(attachments[index].indices, i)
 				return nil
 			}
 			byID[image.ID] = len(attachments)
-			attachments = append(attachments, attachment{image: image, alerts: []*types.Alert{alert}})
+			attachments = append(attachments, attachment{image: image, indices: []int{i}})
 			return nil
 		}, alert)
 		if !found {
-			textOnly = append(textOnly, alert)
+			textOnly = append(textOnly, i)
 		}
 	}
 
 	for index, attachment := range attachments {
-		msg, err := tn.buildTelegramMessage(ctx, attachment.alerts, l, 0)
+		captionCtx, captionAlerts := selectAlerts(ctx, alerts, attachment.indices)
+		msg, err := tn.buildTelegramMessage(captionCtx, captionAlerts, l, 0)
 		if err != nil {
 			return false, err
 		}
@@ -137,7 +139,7 @@ func (tn *Notifier) notifyWithCaption(ctx context.Context, l log.Logger, alerts 
 		if len(attachments) > 1 {
 			caption = fmt.Sprintf("Screenshot %d of %d\n%s", index+1, len(attachments), caption)
 		}
-		caption, parseMode := shortenCaption(caption, msg["parse_mode"], attachment.alerts)
+		caption, parseMode := shortenCaption(caption, msg["parse_mode"], captionAlerts)
 		msg["parse_mode"] = parseMode
 		if strings.TrimSpace(caption) == "" {
 			caption = "Grafana alert"
@@ -163,7 +165,7 @@ func (tn *Notifier) notifyWithCaption(ctx context.Context, l log.Logger, alerts 
 		}
 		if err != nil {
 			_ = level.Warn(l).Log("msg", "Telegram photo failed; sending alert text", "error", err)
-			textOnly = append(textOnly, attachment.alerts...)
+			textOnly = append(textOnly, attachment.indices...)
 		}
 	}
 
@@ -171,12 +173,31 @@ func (tn *Notifier) notifyWithCaption(ctx context.Context, l log.Logger, alerts 
 		err := tn.sendAlertText(ctx, l, alerts)
 		return err == nil, err
 	}
-	for _, alert := range textOnly {
-		if err := tn.sendAlertText(ctx, l, []*types.Alert{alert}); err != nil {
+	for _, index := range textOnly {
+		textCtx, textAlerts := selectAlerts(ctx, alerts, []int{index})
+		if err := tn.sendAlertText(textCtx, l, textAlerts); err != nil {
 			return false, err
 		}
 	}
 	return true, nil
+}
+
+// selectAlerts keeps the enrichment slice aligned with the selected alerts.
+func selectAlerts(ctx context.Context, alerts []*types.Alert, indices []int) (context.Context, []*types.Alert) {
+	selected := make([]*types.Alert, len(indices))
+	extra, ok := receivers.GetExtraDataFromContext(ctx)
+	var selectedExtra []json.RawMessage
+	if ok && len(extra) == len(alerts) {
+		selectedExtra = make([]json.RawMessage, len(indices))
+	}
+	for i, index := range indices {
+		selected[i] = alerts[index]
+		if selectedExtra != nil {
+			selectedExtra[i] = extra[index]
+		}
+	}
+	// Also mask invalid input: its length could match the subset by coincidence.
+	return context.WithValue(ctx, receivers.ExtraDataKey, selectedExtra), selected
 }
 
 // Telegram measures the caption in Unicode code points after parsing entities.

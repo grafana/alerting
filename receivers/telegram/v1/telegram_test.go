@@ -607,3 +607,18 @@ func TestShortenCaptionPreservesAlertDetails(t *testing.T) {
 	assert.NotContains(t, caption, "<b>")
 	assert.Empty(t, mode)
 }
+
+func TestSelectAlertsPreservesEnrichment(t *testing.T) {
+	alerts := []*types.Alert{{}, {}, {}}
+	extra := []json.RawMessage{json.RawMessage(`"first"`), json.RawMessage(`"second"`), json.RawMessage(`"third"`)}
+	ctx := context.WithValue(context.Background(), receivers.ExtraDataKey, extra)
+	selectedCtx, selected := selectAlerts(ctx, alerts, []int{2, 0})
+	require.Equal(t, []*types.Alert{alerts[2], alerts[0]}, selected)
+	got, _ := receivers.GetExtraDataFromContext(selectedCtx)
+	assert.Equal(t, []json.RawMessage{extra[2], extra[0]}, got)
+
+	ctx = context.WithValue(context.Background(), receivers.ExtraDataKey, extra[:2])
+	selectedCtx, _ = selectAlerts(ctx, alerts, []int{2, 0})
+	got, _ = receivers.GetExtraDataFromContext(selectedCtx)
+	assert.Empty(t, got)
+}
