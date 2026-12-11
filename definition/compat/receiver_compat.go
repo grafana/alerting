@@ -168,8 +168,11 @@ func UpstreamReceiverToDefinitionReceiver(r config.Receiver) Receiver {
 			NotifierConfig: receivers.NotifierConfig(c.NotifierConfig),
 			HTTPConfig:     httpcfg.FromCommonHTTPClientConfig(c.HTTPConfig),
 			WebhookURL:     (*receivers.SecretURL)(c.WebhookURL),
+			Content:        c.Content,
 			Title:          c.Title,
 			Message:        c.Message,
+			Username:       c.Username,
+			AvatarURL:      c.AvatarURL,
 		})
 	}
 
@@ -432,8 +435,11 @@ func DefinitionReceiverToUpstreamReceiver(r Receiver) config.Receiver {
 			NotifierConfig: amcommoncfg.NotifierConfig(c.NotifierConfig),
 			HTTPConfig:     c.HTTPConfig.ToCommonHTTPClientConfig(),
 			WebhookURL:     (*amcommoncfg.SecretURL)(c.WebhookURL),
+			Content:        c.Content,
 			Title:          c.Title,
 			Message:        c.Message,
+			Username:       c.Username,
+			AvatarURL:      c.AvatarURL,
 		})
 	}
 

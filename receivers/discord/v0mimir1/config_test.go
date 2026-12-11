@@ -60,6 +60,46 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+func TestNewConfigStoredFields(t *testing.T) {
+	for _, tc := range []struct {
+		name, settings, title, message, errMsg string
+	}{
+		{
+			name: "omitted text", settings: `{"webhook_url":"https://example.com/webhook"}`,
+			title: `{{ template "discord.default.title" . }}`, message: `{{ template "discord.default.message" . }}`,
+		},
+		{
+			name: "null text", settings: `{"webhook_url":"https://example.com/webhook","title":null,"message":null}`,
+			title: `{{ template "discord.default.title" . }}`, message: `{{ template "discord.default.message" . }}`,
+		},
+		{
+			name: "empty text", settings: `{"webhook_url":"https://example.com/webhook","title":"","message":""}`,
+		},
+		{
+			name: "scalar text", settings: `{"webhook_url":"https://example.com/webhook","title":" title ","message":" message "}`,
+			title: " title ", message: " message ",
+		},
+		{name: "numeric title", settings: `{"webhook_url":"https://example.com/webhook","title":1}`, errMsg: "failed to unmarshal settings"},
+		{name: "object message", settings: `{"webhook_url":"https://example.com/webhook","message":{}}`, errMsg: "failed to unmarshal settings"},
+		{name: "omitted webhook URL", settings: `{}`, errMsg: "missing webhook_url"},
+		{name: "null webhook URL", settings: `{"webhook_url":null}`, errMsg: "missing webhook_url"},
+		{name: "empty webhook URL", settings: `{"webhook_url":""}`, errMsg: "unsupported scheme"},
+		{name: "object webhook URL", settings: `{"webhook_url":{}}`, errMsg: "failed to unmarshal settings"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := NewConfig(json.RawMessage(tc.settings), receiversTesting.DecryptForTesting(nil))
+			if tc.errMsg != "" {
+				require.ErrorContains(t, err, tc.errMsg)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "https://example.com/webhook", cfg.WebhookURL.String())
+			require.Equal(t, tc.title, cfg.Title)
+			require.Equal(t, tc.message, cfg.Message)
+		})
+	}
+}
+
 func TestNewConfig(t *testing.T) {
 	defaultHTTPConfig := httpcfg.DefaultHTTPClientConfig
 
@@ -142,8 +182,11 @@ func TestNewConfig(t *testing.T) {
 			expectedConfig: func() Config {
 				cfg := DefaultConfig
 				cfg.WebhookURL = receivers.MustParseSecretURL("http://localhost")
+				cfg.Content = "test content"
 				cfg.Title = "test title"
 				cfg.Message = "test message"
+				cfg.Username = "test username"
+				cfg.AvatarURL = "https://example.com/avatar.png"
 				httpCfg := httpcfg.DefaultHTTPClientConfig
 				cfg.HTTPConfig = &httpCfg
 				return cfg

@@ -14,12 +14,13 @@
 package v0mimir1
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -58,7 +59,7 @@ func TestDiscordRetry(t *testing.T) {
 func TestDiscordTemplating(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		dec := json.NewDecoder(r.Body)
-		out := make(map[string]interface{})
+		out := make(map[string]any)
 		err := dec.Decode(&out)
 		if err != nil {
 			panic(err)
@@ -104,8 +105,7 @@ func TestDiscordTemplating(t *testing.T) {
 			pd, err := New(tc.cfg, test.CreateTmpl(t), log.NewNopLogger())
 			require.NoError(t, err)
 
-			ctx := context.Background()
-			ctx = notify.WithGroupKey(ctx, "1")
+			ctx := notify.WithGroupKey(t.Context(), "1")
 
 			ok, err := pd.Notify(ctx, []*types.Alert{
 				{
@@ -127,6 +127,27 @@ func TestDiscordTemplating(t *testing.T) {
 			require.Equal(t, tc.retry, ok)
 		})
 	}
+}
+
+func TestDiscordNotifyDoesNotSendMalformedContent(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+
+	cfg := Config{
+		WebhookURL: receivers.MustParseSecretURL(srv.URL),
+		Content:    "{{ ",
+	}
+	notifier, err := New(&cfg, test.CreateTmpl(t), log.NewNopLogger())
+	require.NoError(t, err)
+
+	retry, err := notifier.Notify(notify.WithGroupKey(t.Context(), "1"))
+	require.ErrorContains(t, err, "template: :1: unclosed action")
+	require.False(t, retry)
+	require.Zero(t, requests.Load())
 }
 
 func TestDiscordRedactedURL(t *testing.T) {
@@ -168,6 +189,9 @@ func TestDiscord_Notify(t *testing.T) {
 		HTTPConfig: &httpcfg.HTTPClientConfig{},
 		Title:      "Test Title",
 		Message:    "Test Message",
+		Content:    "Test Content",
+		Username:   "Test Username",
+		AvatarURL:  "http://example.com/avatar.png",
 	}
 
 	// Create a new Discord notifier
@@ -175,8 +199,7 @@ func TestDiscord_Notify(t *testing.T) {
 	require.NoError(t, err)
 
 	// Create a context and alerts
-	ctx := context.Background()
-	ctx = notify.WithGroupKey(ctx, "1")
+	ctx := notify.WithGroupKey(t.Context(), "1")
 	alerts := []*types.Alert{
 		{
 			Alert: model.Alert{
@@ -194,5 +217,72 @@ func TestDiscord_Notify(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, ok)
 
-	require.JSONEq(t, `{"embeds":[{"title":"Test Title","description":"Test Message","color":10038562}],"content":""}`, resp)
+	require.JSONEq(t, `{"content":"Test Content","embeds":[{"title":"Test Title","description":"Test Message","color":10038562}],"username":"Test Username","avatar_url":"http://example.com/avatar.png"}`, resp)
+}
+
+func TestDiscordNotifyTruncatesRenderedContent(t *testing.T) {
+	for _, avatarURL := range []string{"", "://invalid", "avatar.png"} {
+		t.Run("avatar URL="+avatarURL, func(t *testing.T) {
+			var payload map[string]json.RawMessage
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					http.Error(w, "invalid JSON", http.StatusBadRequest)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			t.Cleanup(srv.Close)
+
+			cfg := Config{
+				WebhookURL: receivers.MustParseSecretURL(srv.URL),
+				Content:    `{{ .CommonLabels.detail }}`,
+				AvatarURL:  avatarURL,
+			}
+			notifier, err := New(&cfg, test.CreateTmpl(t), log.NewNopLogger())
+			require.NoError(t, err)
+			ctx := notify.WithGroupKey(t.Context(), "1")
+			retry, err := notifier.Notify(ctx, &types.Alert{Alert: model.Alert{
+				Labels: model.LabelSet{"detail": model.LabelValue(strings.Repeat("界", 2001))},
+			}})
+			require.NoError(t, err)
+			require.False(t, retry)
+			var content string
+			require.NoError(t, json.Unmarshal(payload["content"], &content))
+			require.Equal(t, strings.Repeat("界", 1999)+"…", content)
+			require.NotContains(t, payload, "username")
+			if avatarURL == "avatar.png" {
+				require.JSONEq(t, `"avatar.png"`, string(payload["avatar_url"]))
+			} else {
+				require.NotContains(t, payload, "avatar_url")
+			}
+		})
+	}
+}
+
+func TestDiscordNotifyWrapsHTTPFailureReason(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		reason string
+		retry  bool
+	}{
+		{name: "client error", status: http.StatusUnauthorized, reason: "clientError"},
+		{name: "rate limit", status: http.StatusTooManyRequests, reason: "clientError"},
+		{name: "server error", status: http.StatusServiceUnavailable, reason: "serverError", retry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+			}))
+			t.Cleanup(srv.Close)
+			cfg := Config{WebhookURL: receivers.MustParseSecretURL(srv.URL)}
+			notifier, err := New(&cfg, test.CreateTmpl(t), log.NewNopLogger())
+			require.NoError(t, err)
+			retry, err := notifier.Notify(notify.WithGroupKey(t.Context(), "1"))
+			var reason *notify.ErrorWithReason
+			require.ErrorAs(t, err, &reason)
+			require.Equal(t, tc.reason, reason.Reason.String())
+			require.Equal(t, tc.retry, retry)
+		})
+	}
 }
