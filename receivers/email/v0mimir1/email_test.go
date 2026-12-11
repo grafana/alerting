@@ -64,6 +64,37 @@ func TestEmailImplicitTLS(t *testing.T) {
 	}
 }
 
+func TestEmailNativeFactorySettings(t *testing.T) {
+	const required = `"to":"to@example.com","from":"from@example.com","smarthost":"localhost:465"`
+	for _, tc := range []struct {
+		name, extra, wantError string
+	}{
+		{name: "string TLS override", extra: `,"force_implicit_tls":"true"`, wantError: "cannot unmarshal string"},
+		{name: "padded threading date", extra: `,"threading":{"enabled":true,"thread_by_date":" daily "}`, wantError: "threading.thread_by_date must be either 'none' or 'daily'"},
+		{name: "multibyte threading date", extra: `,"threading":{"enabled":true,"thread_by_date":"日次"}`, wantError: "threading.thread_by_date must be either 'none' or 'daily'"},
+		{name: "overlong threading date", extra: `,"threading":{"enabled":true,"thread_by_date":"daily-daily-daily-daily"}`, wantError: "threading.thread_by_date must be either 'none' or 'daily'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, err := Factory.NewNotifier(json.RawMessage("{"+required+tc.extra+"}"), receiversTesting.DecryptForTesting(nil), receivers.Metadata{}, receivers.NotifierOpts{
+				Template: templates.ForTests(t), Logger: log.NewNopLogger(),
+			})
+			require.ErrorContains(t, err, tc.wantError)
+			require.Nil(t, n)
+		})
+	}
+
+	t.Run("last duplicate TLS override wins", func(t *testing.T) {
+		settings := json.RawMessage(`{` + required + `,"force_implicit_tls":true,"force_implicit_tls":false}`)
+		n, err := Factory.NewNotifier(settings, receiversTesting.DecryptForTesting(nil), receivers.Metadata{}, receivers.NotifierOpts{
+			Template: templates.ForTests(t), Logger: log.NewNopLogger(),
+		})
+		require.NoError(t, err)
+		mailNotifier, ok := n.(*Email)
+		require.True(t, ok)
+		require.False(t, mailNotifier.useImplicitTLS())
+	})
+}
+
 func TestEmailAuthErrorsAndFallback(t *testing.T) {
 	e := &Email{conf: &Config{}, logger: log.NewNopLogger()}
 	auth, err := e.auth("CRAM-MD5")
@@ -78,7 +109,20 @@ func TestEmailAuthErrorsAndFallback(t *testing.T) {
 	_, err = e.auth("PLAIN LOGIN")
 	require.EqualError(t, err, "missing password for PLAIN auth mechanism\nmissing password for LOGIN auth mechanism")
 	_, err = e.auth("CRAM-MD5 SYNTHETIC-AUTH-MARKER PLAIN LOGIN")
-	require.EqualError(t, err, "missing secret for CRAM-MD5 auth mechanism\nunknown auth mechanism\nmissing password for PLAIN auth mechanism\nmissing password for LOGIN auth mechanism")
+	want := []string{
+		"missing secret for CRAM-MD5 auth mechanism",
+		"unknown auth mechanism",
+		"missing password for PLAIN auth mechanism",
+		"missing password for LOGIN auth mechanism",
+	}
+	require.EqualError(t, err, strings.Join(want, "\n"))
+	causes, ok := err.(interface{ Unwrap() []error })
+	require.True(t, ok)
+	unwrapped := causes.Unwrap()
+	require.Len(t, unwrapped, len(want))
+	for i, msg := range want {
+		require.EqualError(t, unwrapped[i], msg)
+	}
 
 	e.conf.AuthPassword = "synthetic-password"
 	auth, err = e.auth("CRAM-MD5 SYNTHETIC-AUTH-MARKER LOGIN")

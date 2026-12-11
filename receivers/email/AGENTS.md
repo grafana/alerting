@@ -36,7 +36,9 @@
   name alongside errors for known mechanisms. Alerting keeps the joined
   errors but omits the unknown names from that text. If no mechanism is
   recognized, Alerting keeps the existing diagnostic with the mechanism
-  list. Mechanism selection does not change.
+  list. Alerting collects the causes in a flat list and joins them once.
+  This avoids repeatedly formatting the accumulated text as upstream does.
+  Mechanism selection and cause order do not change.
 - The local notifier uses the Alerting template and logger adapters. Its
   implicit TLS selection is a separate method so tests can call production
   logic without binding fixed SMTP ports.

@@ -85,7 +85,7 @@ func (n *Email) auth(mechs string) (smtp.Auth, error) {
 		return nil, nil
 	}
 
-	var errs error
+	var errs []error
 	var recognized bool
 	for mech := range strings.SplitSeq(mechs, " ") {
 		switch mech {
@@ -93,7 +93,7 @@ func (n *Email) auth(mechs string) (smtp.Auth, error) {
 			recognized = true
 			secret := string(n.conf.AuthSecret)
 			if secret == "" {
-				errs = errors.Join(errs, errors.New("missing secret for CRAM-MD5 auth mechanism"))
+				errs = append(errs, errors.New("missing secret for CRAM-MD5 auth mechanism"))
 				continue
 			}
 			return smtp.CRAMMD5Auth(username, secret), nil
@@ -102,11 +102,11 @@ func (n *Email) auth(mechs string) (smtp.Auth, error) {
 			recognized = true
 			password, passwordErr := n.getPassword()
 			if passwordErr != nil {
-				errs = errors.Join(errs, passwordErr)
+				errs = append(errs, passwordErr)
 				continue
 			}
 			if password == "" {
-				errs = errors.Join(errs, errors.New("missing password for PLAIN auth mechanism"))
+				errs = append(errs, errors.New("missing password for PLAIN auth mechanism"))
 				continue
 			}
 			identity := n.conf.AuthIdentity
@@ -116,22 +116,22 @@ func (n *Email) auth(mechs string) (smtp.Auth, error) {
 			recognized = true
 			password, passwordErr := n.getPassword()
 			if passwordErr != nil {
-				errs = errors.Join(errs, passwordErr)
+				errs = append(errs, passwordErr)
 				continue
 			}
 			if password == "" {
-				errs = errors.Join(errs, errors.New("missing password for LOGIN auth mechanism"))
+				errs = append(errs, errors.New("missing password for LOGIN auth mechanism"))
 				continue
 			}
 			return LoginAuth(username, password), nil
 		default:
-			errs = errors.Join(errs, errors.New("unknown auth mechanism"))
+			errs = append(errs, errors.New("unknown auth mechanism"))
 		}
 	}
 	if !recognized {
 		return nil, errors.New("unknown auth mechanism: " + mechs)
 	}
-	return nil, errs
+	return nil, errors.Join(errs...)
 }
 
 func (n *Email) SendResolved() bool { return n.conf.SendResolved() }
