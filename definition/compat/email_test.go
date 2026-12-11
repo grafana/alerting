@@ -14,6 +14,7 @@ import (
 	"github.com/grafana/alerting/definition/compat"
 	"github.com/grafana/alerting/notify"
 	"github.com/grafana/alerting/receivers"
+	email_v0mimir1 "github.com/grafana/alerting/receivers/email/v0mimir1"
 	"github.com/grafana/alerting/receivers/schema"
 	receiversTesting "github.com/grafana/alerting/receivers/testing"
 	"github.com/grafana/alerting/templates"
@@ -70,6 +71,20 @@ email_configs:
 			requireEmailIPv6SettingsReload(t, local)
 		})
 	}
+}
+
+func TestEmailReceiverValidateReportsMissingEntry(t *testing.T) {
+	receiver := compat.Receiver{
+		Name: "email",
+		EmailConfigs: []*email_v0mimir1.Config{
+			nil,
+			{From: "from@example.com"},
+		},
+	}
+
+	err := receiver.Validate()
+	require.ErrorContains(t, err, "email [0]: missing config")
+	require.ErrorContains(t, err, "email [1]: missing to address in email config")
 }
 
 func requireEmailIPv6SettingsReload(t *testing.T, receiver compat.Receiver) {

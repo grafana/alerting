@@ -87,6 +87,10 @@ func (c *Receiver) Validate() error {
 		}
 	}
 	for i, cfg := range c.EmailConfigs {
+		if cfg == nil {
+			errs = append(errs, fmt.Errorf("email [%d]: missing config", i))
+			continue
+		}
 		if err := cfg.Validate(); err != nil {
 			errs = append(errs, fmt.Errorf("email [%d]: %w", i, err))
 		}
