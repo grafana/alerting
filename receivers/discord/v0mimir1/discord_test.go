@@ -20,6 +20,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -58,7 +59,7 @@ func TestDiscordRetry(t *testing.T) {
 func TestDiscordTemplating(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		dec := json.NewDecoder(r.Body)
-		out := make(map[string]interface{})
+		out := make(map[string]any)
 		err := dec.Decode(&out)
 		if err != nil {
 			panic(err)
@@ -97,13 +98,6 @@ func TestDiscordTemplating(t *testing.T) {
 			},
 			errMsg: "template: :1: unclosed action",
 		},
-		{
-			title: "content with templating errors",
-			cfg: &Config{
-				Content: "{{ ",
-			},
-			errMsg: "template: :1: unclosed action",
-		},
 	} {
 		t.Run(tc.title, func(t *testing.T) {
 			tc.cfg.WebhookURL = &receivers.SecretURL{URL: u}
@@ -133,6 +127,27 @@ func TestDiscordTemplating(t *testing.T) {
 			require.Equal(t, tc.retry, ok)
 		})
 	}
+}
+
+func TestDiscordNotifyDoesNotSendMalformedContent(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+
+	cfg := Config{
+		WebhookURL: receivers.MustParseSecretURL(srv.URL),
+		Content:    "{{ ",
+	}
+	notifier, err := New(&cfg, test.CreateTmpl(t), log.NewNopLogger())
+	require.NoError(t, err)
+
+	retry, err := notifier.Notify(notify.WithGroupKey(t.Context(), "1"))
+	require.ErrorContains(t, err, "template: :1: unclosed action")
+	require.False(t, retry)
+	require.Zero(t, requests.Load())
 }
 
 func TestDiscordRedactedURL(t *testing.T) {
