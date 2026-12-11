@@ -27,6 +27,16 @@
   because only the upstream YAML loader guarantees a value.
 - The receiver uses inline and decrypted credentials only. It does not support
   password or secret files. Strict import rejects effective file fields.
+- For final SMTP DATA failures, upstream v0.34.1 displays the full error
+  from the relay. Alerting displays the delivery failure and the SMTP code,
+  when present, to keep relay reply text out of notification status. The
+  error still unwraps to the original cause and remains retryable. Errors
+  from other SMTP steps keep their existing text.
+- For mixed AUTH failures, upstream v0.34.1 displays each unknown mechanism
+  name alongside errors for known mechanisms. Alerting keeps the joined
+  errors but omits the unknown names from that text. If no mechanism is
+  recognized, Alerting keeps the existing diagnostic with the mechanism
+  list. Mechanism selection does not change.
 - The local notifier uses the Alerting template and logger adapters. Its
   implicit TLS selection is a separate method so tests can call production
   logic without binding fixed SMTP ports.

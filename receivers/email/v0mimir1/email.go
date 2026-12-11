@@ -86,9 +86,11 @@ func (n *Email) auth(mechs string) (smtp.Auth, error) {
 	}
 
 	var errs error
+	var recognized bool
 	for mech := range strings.SplitSeq(mechs, " ") {
 		switch mech {
 		case "CRAM-MD5":
+			recognized = true
 			secret := string(n.conf.AuthSecret)
 			if secret == "" {
 				errs = errors.Join(errs, errors.New("missing secret for CRAM-MD5 auth mechanism"))
@@ -97,6 +99,7 @@ func (n *Email) auth(mechs string) (smtp.Auth, error) {
 			return smtp.CRAMMD5Auth(username, secret), nil
 
 		case "PLAIN":
+			recognized = true
 			password, passwordErr := n.getPassword()
 			if passwordErr != nil {
 				errs = errors.Join(errs, passwordErr)
@@ -110,6 +113,7 @@ func (n *Email) auth(mechs string) (smtp.Auth, error) {
 
 			return smtp.PlainAuth(identity, username, password, n.conf.Smarthost.Host), nil
 		case "LOGIN":
+			recognized = true
 			password, passwordErr := n.getPassword()
 			if passwordErr != nil {
 				errs = errors.Join(errs, passwordErr)
@@ -121,8 +125,11 @@ func (n *Email) auth(mechs string) (smtp.Auth, error) {
 			}
 			return LoginAuth(username, password), nil
 		default:
-			errs = errors.Join(errs, errors.New("unknown auth mechanism: "+mech))
+			errs = errors.Join(errs, errors.New("unknown auth mechanism"))
 		}
+	}
+	if !recognized {
+		return nil, errors.New("unknown auth mechanism: " + mechs)
 	}
 	return nil, errs
 }
@@ -382,7 +389,7 @@ func (n *Email) Notify(ctx context.Context, as ...*types.Alert) (bool, error) {
 
 	// Complete the message and await response.
 	if err = closeOnce(); err != nil {
-		return true, fmt.Errorf("delivery failure: %w", err)
+		return true, &deliveryError{cause: err}
 	}
 
 	success = true
@@ -395,6 +402,20 @@ func (n *Email) useImplicitTLS() bool {
 	}
 	return n.conf.Smarthost.Port == "465"
 }
+
+// deliveryError reports the final DATA result without displaying the relay reply.
+type deliveryError struct {
+	cause error
+}
+
+func (e *deliveryError) Error() string {
+	if reply, ok := errors.AsType[*textproto.Error](e.cause); ok && reply != nil && reply.Code != 0 {
+		return fmt.Sprintf("delivery failure: SMTP %d", reply.Code)
+	}
+	return "delivery failure"
+}
+
+func (e *deliveryError) Unwrap() error { return e.cause }
 
 type loginAuth struct {
 	username, password string
