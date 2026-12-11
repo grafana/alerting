@@ -177,21 +177,27 @@ func UpstreamReceiverToDefinitionReceiver(r config.Receiver) Receiver {
 	}
 
 	for _, c := range r.EmailConfigs {
+		var tlsConfig httpcfg.TLSConfig
+		if c.TLSConfig != nil {
+			tlsConfig = httpcfg.FromCommonTLSConfig(*c.TLSConfig)
+		}
 		def.EmailConfigs = append(def.EmailConfigs, &email_v0mimir1.Config{
-			NotifierConfig: receivers.NotifierConfig(c.NotifierConfig),
-			To:             c.To,
-			From:           c.From,
-			Hello:          c.Hello,
-			Smarthost:      receivers.HostPort(c.Smarthost),
-			AuthUsername:   c.AuthUsername,
-			AuthPassword:   receivers.Secret(c.AuthPassword),
-			AuthSecret:     receivers.Secret(c.AuthSecret),
-			AuthIdentity:   c.AuthIdentity,
-			Headers:        c.Headers,
-			HTML:           c.HTML,
-			Text:           c.Text,
-			RequireTLS:     c.RequireTLS,
-			TLSConfig:      httpcfg.FromCommonTLSConfig(c.TLSConfig),
+			NotifierConfig:   receivers.NotifierConfig(c.NotifierConfig),
+			To:               c.To,
+			From:             c.From,
+			Hello:            c.Hello,
+			Smarthost:        receivers.HostPort(c.Smarthost),
+			AuthUsername:     c.AuthUsername,
+			AuthPassword:     receivers.Secret(c.AuthPassword),
+			AuthSecret:       receivers.Secret(c.AuthSecret),
+			AuthIdentity:     c.AuthIdentity,
+			Headers:          c.Headers,
+			HTML:             c.HTML,
+			Text:             c.Text,
+			RequireTLS:       c.RequireTLS,
+			TLSConfig:        tlsConfig,
+			ForceImplicitTLS: c.ForceImplicitTLS,
+			Threading:        email_v0mimir1.ThreadingConfig(c.Threading),
 		})
 	}
 
@@ -451,14 +457,17 @@ func DefinitionReceiverToUpstreamReceiver(r Receiver) config.Receiver {
 			Hello:          c.Hello,
 			Smarthost:      config.HostPort(c.Smarthost),
 			AuthUsername:   c.AuthUsername,
-			AuthPassword:   config.Secret(c.AuthPassword),
-			AuthSecret:     config.Secret(c.AuthSecret),
+			AuthPassword:   commonconfig.Secret(c.AuthPassword),
+			AuthSecret:     commonconfig.Secret(c.AuthSecret),
 			AuthIdentity:   c.AuthIdentity,
 			Headers:        c.Headers,
 			HTML:           c.HTML,
 			Text:           c.Text,
 			RequireTLS:     c.RequireTLS,
-			TLSConfig:      httpcfg.ToCommonTLSConfig(c.TLSConfig),
+			// Value storage cannot retain nil TLS provenance. Emit an object even for zero settings.
+			TLSConfig:        new(httpcfg.ToCommonTLSConfig(c.TLSConfig)),
+			ForceImplicitTLS: c.ForceImplicitTLS,
+			Threading:        config.ThreadingConfig(c.Threading),
 		})
 	}
 

@@ -1,10 +1,26 @@
 # Email upstream sync
 
-## Pending sync target
+## Last sync
 
 - Upstream Alertmanager: `v0.34.1` (`73c6bfe7393929211294c1954f30d8ed78e4d0ad`)
 - Grafana Alertmanager fork merge: `eba0fc53ac1f2af8b944149957854097a9284c38`
-- Prerequisite pin prepared: 2026-12-11 UTC
+- Sync date: 2026-12-11 UTC
 
-This pin does not complete the email receiver sync. The downstream TLS storage
-representation still needs a decision.
+## Upstream deviations
+
+- The legacy receiver stores a local TLS value, not a pointer. In native
+  settings, omitted, `null`, and `{}` TLS settings load the same value.
+  Compatibility conversion uses the parsed receiver's effective TLS settings,
+  including inherited global settings. It always converts back to a non-nil
+  TLS object. Strict import rejects `tls_config` when the parsed effective
+  value is nil, such as global `smtp_tls_config: null` with no receiver override.
+  An explicit receiver `tls_config: {}` is distinct in upstream YAML and passes
+  that comparison. The runtime always passes a non-nil TLS config to the TLS
+  constructor.
+- Direct settings can omit `require_tls`. The notifier retains its nil guard
+  because only the upstream YAML loader guarantees a value.
+- The receiver uses inline and decrypted credentials only. It does not support
+  password or secret files. Strict import rejects effective file fields.
+- The local notifier uses the Alerting template and logger adapters. Its
+  implicit TLS selection is a separate method so tests can call production
+  logic without binding fixed SMTP ports.
