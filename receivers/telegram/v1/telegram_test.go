@@ -626,3 +626,22 @@ func TestSelectAlertsPreservesEnrichment(t *testing.T) {
 	got, _ = receivers.GetExtraDataFromContext(selectedCtx)
 	assert.Empty(t, got)
 }
+
+func TestShortenCaptionCountsUnicodeCodePoints(t *testing.T) {
+	limit := telegramMaxCaptionLenRunes
+	for _, prefix := range []string{"", "Screenshot 1 of 2\n"} {
+		for _, overflow := range []int{0, 1} {
+			input := prefix + strings.Repeat("🚨", limit-len(prefix)+overflow)
+			caption, mode := shortenCaption(input, "HTML", nil)
+			assert.Len(t, []rune(caption), limit)
+			assert.True(t, strings.HasPrefix(caption, prefix))
+			if overflow == 0 {
+				assert.Equal(t, input, caption)
+				assert.Equal(t, "HTML", mode)
+			} else {
+				assert.Empty(t, mode)
+				assert.True(t, strings.HasSuffix(caption, "…"))
+			}
+		}
+	}
+}
