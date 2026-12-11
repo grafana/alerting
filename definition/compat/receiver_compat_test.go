@@ -17,6 +17,7 @@ import (
 	"github.com/grafana/alerting/definition/compat"
 	"github.com/grafana/alerting/notify"
 	"github.com/grafana/alerting/notify/notifytest"
+	discord_v0mimir1 "github.com/grafana/alerting/receivers/discord/v0mimir1"
 	jira_v0mimir1 "github.com/grafana/alerting/receivers/jira/v0mimir1"
 	pagerduty_v0mimir1 "github.com/grafana/alerting/receivers/pagerduty/v0mimir1"
 	pushover_v0mimir1 "github.com/grafana/alerting/receivers/pushover/v0mimir1"
@@ -34,6 +35,81 @@ func TestRoundTrip_DefinitionToUpstreamToDefinition(t *testing.T) {
 	roundTripped := compat.UpstreamReceiverToDefinitionReceiver(upstream)
 
 	require.Equal(t, original, roundTripped)
+}
+
+func TestDiscordCompatGrafanaImport(t *testing.T) {
+	const input = `
+global:
+  http_config:
+    proxy_url: http://proxy.example.com:3128
+route:
+  receiver: discord
+receivers:
+- name: discord
+  discord_configs:
+  - webhook_url: https://example.com/webhook
+    content: '{{ .Status }}'
+    username: Alertmanager
+    avatar_url: https://example.com/avatar.png
+  - webhook_url: https://example.com/defaults
+`
+	var upstream config.Config
+	decoder := yamlv3.NewDecoder(strings.NewReader(input))
+	decoder.KnownFields(true)
+	require.NoError(t, decoder.Decode(&upstream))
+	require.Len(t, upstream.Receivers, 1)
+	original := upstream.Receivers[0]
+	require.Len(t, original.DiscordConfigs, 2)
+	rc := original.DiscordConfigs[0]
+	require.Equal(t, "{{ .Status }}", rc.Content)
+	require.Equal(t, "Alertmanager", rc.Username)
+	require.Equal(t, "https://example.com/avatar.png", rc.AvatarURL)
+	require.True(t, rc.VSendResolved)
+	require.Equal(t, `{{ template "discord.default.title" . }}`, rc.Title)
+	require.Equal(t, `{{ template "discord.default.message" . }}`, rc.Message)
+	require.Same(t, upstream.Global.HTTPConfig, rc.HTTPConfig)
+	require.Equal(t, "http://proxy.example.com:3128", rc.HTTPConfig.ProxyURL.String())
+
+	local := compat.UpstreamReceiverToDefinitionReceiver(original)
+	require.NoError(t, local.Validate())
+	require.Equal(t, original, compat.DefinitionReceiverToUpstreamReceiver(local))
+
+	converted, err := notify.PostableMimirReceiverToPostableGrafanaReceiver(local)
+	require.NoError(t, err)
+	require.Len(t, converted.GrafanaManagedReceivers, 2)
+	for i, integration := range converted.GrafanaManagedReceivers {
+		require.Equal(t, "discord", integration.Type)
+		require.Equal(t, string(schema.V0mimir1), integration.Version)
+		var settings map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(integration.Settings, &settings))
+		if i == 0 {
+			require.JSONEq(t, `"{{ .Status }}"`, string(settings["content"]))
+			require.JSONEq(t, `"Alertmanager"`, string(settings["username"]))
+			require.JSONEq(t, `"https://example.com/avatar.png"`, string(settings["avatar_url"]))
+		} else {
+			require.NotContains(t, settings, "content")
+			require.NotContains(t, settings, "username")
+			require.NotContains(t, settings, "avatar_url")
+		}
+		loaded, err := discord_v0mimir1.NewConfig(json.RawMessage(integration.Settings), receiversTesting.DecryptForTesting(nil))
+		require.NoError(t, err)
+		require.Equal(t, local.DiscordConfigs[i], &loaded)
+	}
+}
+
+func TestDiscordCompatRejectsMissingConfigOnImport(t *testing.T) {
+	const input = `
+route:
+  receiver: discord
+receivers:
+- name: discord
+  discord_configs:
+  -
+`
+	var upstream config.Config
+	decoder := yamlv3.NewDecoder(strings.NewReader(input))
+	decoder.KnownFields(true)
+	require.ErrorContains(t, decoder.Decode(&upstream), "missing discord config")
 }
 
 func TestWeChatCompatPreservesScalarAPISecret(t *testing.T) {
