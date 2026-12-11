@@ -56,12 +56,7 @@ func (tn *Notifier) Notify(ctx context.Context, as ...*types.Alert) (bool, error
 	l := tn.GetLogger(ctx)
 
 	if tn.settings.SendMessageAsCaption {
-		sent, err := tn.notifyWithCaption(ctx, l, as)
-		if err != nil {
-			_ = level.Warn(l).Log("msg", "failed to send Telegram image with caption, falling back to separate messages", "error", err)
-		} else if sent {
-			return true, nil
-		}
+		return tn.notifyWithCaption(ctx, l, as)
 	}
 
 	// Create the cmd for sendMessage
@@ -106,58 +101,109 @@ func (tn *Notifier) Notify(ctx context.Context, as ...*types.Alert) (bool, error
 	return true, nil
 }
 
-func (tn *Notifier) notifyWithCaption(ctx context.Context, l log.Logger, as []*types.Alert) (bool, error) {
-	msg, err := tn.buildTelegramMessage(ctx, as, l)
-	if err != nil {
-		return false, fmt.Errorf("failed to build message: %w", err)
+func (tn *Notifier) notifyWithCaption(ctx context.Context, l log.Logger, alerts []*types.Alert) (bool, error) {
+	type attachment struct {
+		image  images.Image
+		alerts []*types.Alert
 	}
-	if utf8.RuneCountInString(msg["text"]) > telegramMaxCaptionLenRunes {
-		return false, nil
-	}
-
-	storedImages := make([]images.Image, 0, 1)
-	uploadedImages := make(map[string]struct{})
-	_ = images.WithStoredImages(ctx, l, tn.images, func(_ int, image images.Image) error {
-		if _, ok := uploadedImages[image.ID]; ok && image.ID != "" {
+	var attachments []attachment
+	var textOnly []*types.Alert
+	byID := make(map[string]int)
+	for _, alert := range alerts {
+		found := false
+		// Isolate lookups so an unavailable image cannot hide later screenshots.
+		_ = images.WithStoredImages(ctx, l, tn.images, func(_ int, image images.Image) error {
+			found = true
+			if index, exists := byID[image.ID]; exists && image.ID != "" {
+				attachments[index].alerts = append(attachments[index].alerts, alert)
+				return nil
+			}
+			byID[image.ID] = len(attachments)
+			attachments = append(attachments, attachment{image: image, alerts: []*types.Alert{alert}})
 			return nil
+		}, alert)
+		if !found {
+			textOnly = append(textOnly, alert)
 		}
-		uploadedImages[image.ID] = struct{}{}
-		storedImages = append(storedImages, image)
-		if len(storedImages) > 1 {
-			return images.ErrImagesDone
-		}
-		return nil
-	}, as...)
-	if len(storedImages) != 1 {
-		return false, nil
 	}
 
-	cmd, err := tn.newWebhookSyncCmd("sendPhoto", func(w *multipart.Writer) error {
-		if err := tn.writeTelegramImage(ctx, w, storedImages[0]); err != nil {
+	for index, attachment := range attachments {
+		msg, err := tn.buildTelegramMessage(ctx, attachment.alerts, l)
+		if err != nil {
+			return false, err
+		}
+		caption := msg["text"]
+		if len(attachments) > 1 {
+			caption = fmt.Sprintf("Screenshot %d of %d\n%s", index+1, len(attachments), caption)
+		}
+		if utf8.RuneCountInString(caption) > telegramMaxCaptionLenRunes {
+			// A shortened caption must not contain partially truncated markup.
+			msg = map[string]string{"text": msg["text"], "protect_content": msg["protect_content"]}
+			detail := strings.SplitN(caption, "\n\n", 2)[0]
+			suffix := "…"
+			if len(attachment.alerts) > 1 {
+				suffix = fmt.Sprintf("…\n%d additional alerts", len(attachment.alerts)-1)
+			}
+			caption, _ = receivers.TruncateInRunes(detail, telegramMaxCaptionLenRunes-utf8.RuneCountInString(suffix))
+			caption += suffix
+		}
+		if strings.TrimSpace(caption) == "" {
+			caption = "Grafana alert"
+		}
+		cmd, err := tn.newWebhookSyncCmd("sendPhoto", func(w *multipart.Writer) error {
+			if err := tn.writeTelegramImage(ctx, w, attachment.image); err != nil {
+				return err
+			}
+			if err := w.WriteField("caption", caption); err != nil {
+				return err
+			}
+			for _, key := range []string{"parse_mode", "protect_content"} {
+				if value := msg[key]; value != "" {
+					if err := w.WriteField(key, value); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		})
+		if err == nil {
+			err = tn.ns.SendWebhook(ctx, l, cmd)
+		}
+		if err != nil {
+			_ = level.Warn(l).Log("msg", "Telegram photo failed; sending alert text", "error", err)
+			textOnly = append(textOnly, attachment.alerts...)
+		}
+	}
+
+	if len(attachments) == 0 {
+		err := tn.sendAlertText(ctx, l, alerts)
+		return err == nil, err
+	}
+	for _, alert := range textOnly {
+		if err := tn.sendAlertText(ctx, l, []*types.Alert{alert}); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func (tn *Notifier) sendAlertText(ctx context.Context, l log.Logger, alerts []*types.Alert) error {
+	cmd, err := tn.newWebhookSyncCmd("sendMessage", func(w *multipart.Writer) error {
+		msg, err := tn.buildTelegramMessage(ctx, alerts, l)
+		if err != nil {
 			return err
 		}
-		if err := w.WriteField("caption", msg["text"]); err != nil {
-			return fmt.Errorf("failed to create caption field: %w", err)
-		}
-		if parseMode := msg["parse_mode"]; parseMode != "" {
-			if err := w.WriteField("parse_mode", parseMode); err != nil {
-				return fmt.Errorf("failed to create parse mode field: %w", err)
-			}
-		}
-		if protectContent := msg["protect_content"]; protectContent != "" {
-			if err := w.WriteField("protect_content", protectContent); err != nil {
-				return fmt.Errorf("failed to create protect content field: %w", err)
+		for key, value := range msg {
+			if err := w.WriteField(key, value); err != nil {
+				return err
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		return false, fmt.Errorf("failed to create telegram image with caption: %w", err)
+		return err
 	}
-	if err := tn.ns.SendWebhook(ctx, l, cmd); err != nil {
-		return false, fmt.Errorf("failed to send telegram image with caption: %w", err)
-	}
-	return true, nil
+	return tn.ns.SendWebhook(ctx, l, cmd)
 }
 
 func (tn *Notifier) writeTelegramImage(ctx context.Context, w *multipart.Writer, image images.Image) error {

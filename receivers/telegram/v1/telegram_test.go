@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -327,7 +328,7 @@ func TestNotify_SendMessageAsCaption(t *testing.T) {
 	}, data)
 }
 
-func TestNotify_SendMessageAsCaptionFallsBack(t *testing.T) {
+func TestNotify_SendCaptionedPhotos(t *testing.T) {
 	tmpl := templates.ForTests(t)
 	provider := images.NewFakeProviderWithFile(t, 2)
 	cases := []struct {
@@ -335,21 +336,23 @@ func TestNotify_SendMessageAsCaptionFallsBack(t *testing.T) {
 		message string
 		alerts  []*types.Alert
 		calls   int
+		photos  bool
 	}{
 		{
 			name:    "message exceeds caption limit",
-			message: strings.Repeat("x", telegramMaxCaptionLenRunes+1),
+			message: strings.Repeat("🚨", telegramMaxCaptionLenRunes+1),
 			alerts: []*types.Alert{{
 				Alert: model.Alert{
 					Labels:      model.LabelSet{"alertname": "alert1"},
 					Annotations: model.LabelSet{"__alertImageToken__": "test-image-1"},
 				},
 			}},
-			calls: 2,
+			calls:  1,
+			photos: true,
 		},
 		{
 			name:    "notification has multiple images",
-			message: "Multiple screenshots",
+			message: "{{ range .Alerts }}{{ .Labels.alertname }}{{ end }}",
 			alerts: []*types.Alert{
 				{
 					Alert: model.Alert{
@@ -364,7 +367,8 @@ func TestNotify_SendMessageAsCaptionFallsBack(t *testing.T) {
 					},
 				},
 			},
-			calls: 3,
+			calls:  2,
+			photos: true,
 		},
 		{
 			name:    "notification has no image",
@@ -399,7 +403,18 @@ func TestNotify_SendMessageAsCaptionFallsBack(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, recoverable)
 			require.Len(t, notificationService.WebhookCalls, tc.calls)
-			assert.Equal(t, "https://api.telegram.org/bot"+n.settings.BotToken+"/sendMessage", notificationService.WebhookCalls[0].URL)
+			for index, call := range notificationService.WebhookCalls {
+				if !tc.photos {
+					assert.True(t, strings.HasSuffix(call.URL, "/sendMessage"))
+					continue
+				}
+				assert.True(t, strings.HasSuffix(call.URL, "/sendPhoto"))
+				assert.Equal(t, 1, strings.Count(call.Body, `name="photo"; filename=`))
+				assert.Contains(t, call.Body, `name="caption"`)
+				if tc.calls == 2 {
+					assert.Contains(t, call.Body, fmt.Sprintf("Screenshot %d of 2\nalert%d", index+1, index+1))
+				}
+			}
 		})
 	}
 }
@@ -471,10 +486,9 @@ func TestNotify_SendMessageAsCaptionFallsBackOnError(t *testing.T) {
 
 		require.NoError(t, err)
 		require.True(t, recoverable)
-		require.Len(t, sender.Calls, 3)
+		require.Len(t, sender.Calls, 2)
 		require.Equal(t, "https://api.telegram.org/bottoken/sendPhoto", sender.Calls[0].Args[2].(*receivers.SendWebhookSettings).URL)
 		require.Equal(t, "https://api.telegram.org/bottoken/sendMessage", sender.Calls[1].Args[2].(*receivers.SendWebhookSettings).URL)
-		require.Equal(t, "https://api.telegram.org/bottoken/sendPhoto", sender.Calls[2].Args[2].(*receivers.SendWebhookSettings).URL)
 	})
 }
 
