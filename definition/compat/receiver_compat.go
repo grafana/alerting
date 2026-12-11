@@ -181,6 +181,10 @@ func UpstreamReceiverToDefinitionReceiver(r config.Receiver) Receiver {
 		if c.TLSConfig != nil {
 			tlsConfig = httpcfg.FromCommonTLSConfig(*c.TLSConfig)
 		}
+		var threading *email_v0mimir1.ThreadingConfig
+		if c.Threading != (config.ThreadingConfig{}) {
+			threading = new(email_v0mimir1.ThreadingConfig(c.Threading))
+		}
 		def.EmailConfigs = append(def.EmailConfigs, &email_v0mimir1.Config{
 			NotifierConfig:   receivers.NotifierConfig(c.NotifierConfig),
 			To:               c.To,
@@ -197,7 +201,7 @@ func UpstreamReceiverToDefinitionReceiver(r config.Receiver) Receiver {
 			RequireTLS:       c.RequireTLS,
 			TLSConfig:        tlsConfig,
 			ForceImplicitTLS: c.ForceImplicitTLS,
-			Threading:        email_v0mimir1.ThreadingConfig(c.Threading),
+			Threading:        threading,
 		})
 	}
 
@@ -450,6 +454,10 @@ func DefinitionReceiverToUpstreamReceiver(r Receiver) config.Receiver {
 	}
 
 	for _, c := range r.EmailConfigs {
+		var threading config.ThreadingConfig
+		if c.Threading != nil {
+			threading = config.ThreadingConfig(*c.Threading)
+		}
 		upstream.EmailConfigs = append(upstream.EmailConfigs, &config.EmailConfig{
 			NotifierConfig: amcommoncfg.NotifierConfig(c.NotifierConfig),
 			To:             c.To,
@@ -467,7 +475,7 @@ func DefinitionReceiverToUpstreamReceiver(r Receiver) config.Receiver {
 			// Value storage cannot retain nil TLS provenance. Emit an object even for zero settings.
 			TLSConfig:        new(httpcfg.ToCommonTLSConfig(c.TLSConfig)),
 			ForceImplicitTLS: c.ForceImplicitTLS,
-			Threading:        config.ThreadingConfig(c.Threading),
+			Threading:        threading,
 		})
 	}
 

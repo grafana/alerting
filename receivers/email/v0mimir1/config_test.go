@@ -91,6 +91,47 @@ func TestTLSValueDecoders(t *testing.T) {
 	}
 }
 
+func TestThreadingOptionalSettings(t *testing.T) {
+	const required = `"to":"to@example.com","from":"from@example.com","smarthost":"smtp.example.com:587"`
+	for _, tc := range []struct {
+		name string
+		wire string
+		want *ThreadingConfig
+	}{
+		{name: "omitted"},
+		{name: "null", wire: `,"threading":null`},
+		{name: "empty", wire: `,"threading":{}`, want: &ThreadingConfig{}},
+		{name: "explicitly disabled", wire: `,"threading":{"enabled":false}`, want: &ThreadingConfig{}},
+		{name: "disabled with date", wire: `,"threading":{"enabled":false,"thread_by_date":"daily"}`, want: &ThreadingConfig{ThreadByDate: "daily"}},
+		{name: "enabled", wire: `,"threading":{"enabled":true,"thread_by_date":"none"}`, want: &ThreadingConfig{Enabled: true, ThreadByDate: "none"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := []byte("{" + required + tc.wire + "}")
+			loaded, err := NewConfig(input, receiversTesting.DecryptForTesting(nil))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, loaded.Threading)
+			for _, decode := range []func([]byte, any) error{json.Unmarshal, yaml.UnmarshalStrict, yamlv3.Unmarshal} {
+				var cfg Config
+				require.NoError(t, decode(input, &cfg))
+				require.Equal(t, tc.want, cfg.Threading)
+			}
+
+			stored, err := receivers.PlainSecretsJSON.Marshal(loaded)
+			require.NoError(t, err)
+			var fields map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(stored, &fields))
+			if tc.want == nil {
+				require.NotContains(t, fields, "threading")
+			} else {
+				require.Contains(t, fields, "threading")
+			}
+			reloaded, err := NewConfig(stored, receiversTesting.DecryptForTesting(nil))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, reloaded.Threading)
+		})
+	}
+}
+
 func TestThreadingValidation(t *testing.T) {
 	const required = `"to":"to@example.com","from":"from@example.com","smarthost":"smtp.example.com:587"`
 	for _, tc := range []struct {

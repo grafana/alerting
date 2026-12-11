@@ -275,7 +275,7 @@ func (n *Email) Notify(ctx context.Context, as ...*types.Alert) (bool, error) {
 		fmt.Fprintf(buffer, "Message-Id: %s\r\n", fmt.Sprintf("<%d.%d@%s>", time.Now().UnixNano(), rand.Uint64(), n.hostname))
 	}
 
-	if n.conf.Threading.Enabled {
+	if n.conf.Threading != nil && n.conf.Threading.Enabled {
 		key, err := notify.ExtractGroupKey(ctx)
 		if err != nil {
 			return false, err

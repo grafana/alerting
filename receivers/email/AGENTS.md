@@ -17,6 +17,10 @@
   An explicit receiver `tls_config: {}` is distinct in upstream YAML and passes
   that comparison. The runtime always passes a non-nil TLS config to the TLS
   constructor.
+- Native settings store threading as an optional pointer. Saving old settings
+  does not add a `threading` object. An empty effective upstream threading
+  value imports as absent. Export converts absent threading to the upstream
+  zero value and retains all nonzero fields.
 - Direct settings can omit `require_tls`. The notifier retains its nil guard
   because only the upstream YAML loader guarantees a value.
 - The receiver uses inline and decrypted credentials only. It does not support

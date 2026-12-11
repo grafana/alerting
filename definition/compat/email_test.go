@@ -38,15 +38,20 @@ func TestEmailCompatGrafanaImport(t *testing.T) {
 		global     string
 		receiver   string
 		difference string
+		threading  string
 	}{
 		{name: "minimal"},
+		{name: "empty threading", receiver: "        threading: {}\n"},
+		{name: "null threading", receiver: "        threading: null\n"},
+		{name: "explicit false threading", receiver: "        threading: {enabled: false}\n"},
+		{name: "disabled threading retains date", receiver: "        threading: {enabled: false, thread_by_date: daily}\n", threading: `{"thread_by_date":"daily"}`},
 		{name: "explicit empty global", global: "  smtp_tls_config: {}\n"},
 		{name: "nil effective TLS", global: "  smtp_tls_config: null\n", difference: ".TLSConfig"},
 		{name: "nil receiver and effective TLS", global: "  smtp_tls_config: null\n", receiver: "        tls_config: null\n", difference: ".TLSConfig"},
 		{name: "explicit empty receiver and nil global", global: "  smtp_tls_config: null\n", receiver: "        tls_config: {}\n"},
 		{name: "explicit empty receiver overrides global", global: "  smtp_tls_config: {server_name: smtp.example.com}\n", receiver: "        tls_config: {}\n"},
 		{name: "receiver inherits populated global", global: "  smtp_tls_config: {server_name: smtp.example.com}\n  smtp_force_implicit_tls: true\n", receiver: "        tls_config: null\n"},
-		{name: "receiver overrides implicit TLS and TLS config", global: "  smtp_tls_config: {server_name: smtp.example.com}\n  smtp_force_implicit_tls: true\n", receiver: "        tls_config: {server_name: relay.example.com, min_version: TLS12, max_version: TLS13}\n        force_implicit_tls: false\n        threading: {enabled: true, thread_by_date: daily}\n"},
+		{name: "receiver overrides implicit TLS and TLS config", global: "  smtp_tls_config: {server_name: smtp.example.com}\n  smtp_force_implicit_tls: true\n", receiver: "        tls_config: {server_name: relay.example.com, min_version: TLS12, max_version: TLS13}\n        force_implicit_tls: false\n        threading: {enabled: true, thread_by_date: daily}\n", threading: `{"enabled":true,"thread_by_date":"daily"}`},
 		{name: "receiver password file", receiver: "        auth_password_file: unused.txt\n", difference: ".AuthPasswordFile"},
 		{name: "global secret file inherited despite inline secret", global: "  smtp_auth_secret_file: unused.txt\n", receiver: "        auth_secret: 'inline synthetic secret'\n", difference: ".AuthSecretFile"},
 		{name: "global password file not inherited over inline password", global: "  smtp_auth_password_file: unused.txt\n", receiver: "        auth_password: 'inline synthetic password'\n"},
@@ -80,6 +85,14 @@ func TestEmailCompatGrafanaImport(t *testing.T) {
 			integration := converted.GrafanaManagedReceivers[0]
 			require.Equal(t, "email", integration.Type)
 			require.Equal(t, string(email_v0mimir1.Version), integration.Version)
+			var fields map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(integration.Settings, &fields))
+			if tc.threading == "" {
+				require.Nil(t, local.EmailConfigs[0].Threading)
+				require.NotContains(t, fields, "threading")
+			} else {
+				require.JSONEq(t, tc.threading, string(fields["threading"]))
+			}
 			loaded, err := email_v0mimir1.NewConfig(json.RawMessage(integration.Settings), receiversTesting.DecryptForTesting(nil))
 			require.NoError(t, err)
 			require.Equal(t, *local.EmailConfigs[0], loaded)

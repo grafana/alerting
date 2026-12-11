@@ -67,8 +67,8 @@ type Config struct {
 	// true: force use of implicit TLS (direct TLS connection)
 	// false: force disable implicit TLS (use explicit TLS/STARTTLS if required)
 	// nil (default): auto-detect based on port (465=implicit, other=explicit) for backward compatibility
-	ForceImplicitTLS *bool           `yaml:"force_implicit_tls,omitempty" json:"force_implicit_tls,omitempty"`
-	Threading        ThreadingConfig `yaml:"threading,omitempty" json:"threading,omitempty"`
+	ForceImplicitTLS *bool            `yaml:"force_implicit_tls,omitempty" json:"force_implicit_tls,omitempty"`
+	Threading        *ThreadingConfig `yaml:"threading,omitempty" json:"threading,omitempty"`
 }
 
 // ThreadingConfig configures mail threading.
@@ -139,7 +139,7 @@ func (c *Config) validate() error {
 	}
 	c.Headers = normalizedHeaders
 
-	if c.Threading.Enabled {
+	if c.Threading != nil && c.Threading.Enabled {
 		if _, ok := normalizedHeaders["References"]; ok {
 			return errors.New("conflicting configuration: threading.enabled conflicts with custom References header")
 		}
