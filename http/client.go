@@ -246,7 +246,8 @@ func (ns *Client) SendWebhook(ctx context.Context, l log.Logger, webhook *receiv
 		return err
 	}
 	level.Debug(l).Log("msg", "Webhook failed", "url", url.Redacted(), "status_code", resp.Status, "body", string(body))
-	return fmt.Errorf("webhook response status %v: %s", resp.Status, string(body))
+	err = fmt.Errorf("webhook response status %v: %s", resp.Status, string(body))
+	return receivers.NewWebhookError(resp.StatusCode, err)
 }
 
 func drainAndCloseResponseBody(body io.ReadCloser, maxBytes int64, l log.Logger) {

@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -22,7 +24,10 @@ import (
 	yamlv2 "gopkg.in/yaml.v2"
 	yamlv3 "gopkg.in/yaml.v3"
 
+	"github.com/prometheus/alertmanager/featurecontrol"
 	"github.com/prometheus/alertmanager/notify"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	alertingHttp "github.com/grafana/alerting/http"
 	"github.com/grafana/alerting/images"
@@ -94,6 +99,71 @@ func TestProcessNotifierError(t *testing.T) {
 		err := errors.New("this is an error")
 		require.Equal(t, err, ProcessIntegrationError(r, err))
 	})
+}
+
+func TestV1NotificationFailureReasons(t *testing.T) {
+	logger := log.NewNopLogger()
+	cfg, err := templates.NewConfig("grafana", "http://localhost", "", templates.DefaultLimits)
+	require.NoError(t, err)
+	tmpl, err := templates.NewFactory(nil, cfg, logger)
+	require.NoError(t, err)
+
+	checkFailure := func(t *testing.T, kind schema.IntegrationType, status int, body, reason string) {
+		t.Helper()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+		}))
+		t.Cleanup(server.Close)
+
+		receiver := models.ReceiverConfig{
+			Name: "test",
+			Integrations: []*models.IntegrationConfig{{
+				Type:     kind,
+				Version:  schema.V1,
+				Settings: json.RawMessage(fmt.Sprintf(`{"url":%q}`, server.URL)),
+			}},
+		}
+		integrations, err := BuildReceiverIntegrationsWithManifests(1, receiver, tmpl, &images.UnavailableProvider{},
+			NoopDecrypt, DecodeSecretsFromBase64, nil, nil, NoWrap, "", logger, nil)
+		require.NoError(t, err)
+		require.Len(t, integrations, 1)
+
+		reg := prometheus.NewRegistry()
+		metrics := notify.NewMetrics(reg, featurecontrol.NoopFlags{})
+		stage := notify.NewRetryStage(integrations[0].Integration(), receiver.Name, metrics)
+		alert := newTestAlert(nil, time.Now(), time.Now())
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		ctx = notify.WithGroupKey(ctx, "group")
+		ctx = notify.WithGroupLabels(ctx, alert.Labels)
+		ctx = notify.WithReceiverName(ctx, receiver.Name)
+		_, _, err = stage.Exec(ctx, slog.Default(), &alert)
+		require.Error(t, err)
+		require.NoError(t, ctx.Err())
+
+		want := fmt.Sprintf(`
+# HELP alertmanager_notifications_failed_total The total number of failed notifications.
+# TYPE alertmanager_notifications_failed_total counter
+alertmanager_notifications_failed_total{integration="%s",reason="%s"} 1
+`, kind, reason)
+		require.NoError(t, testutil.GatherAndCompare(reg, strings.NewReader(want), "alertmanager_notifications_failed_total"))
+	}
+
+	for _, kind := range []schema.IntegrationType{schema.WebhookType, schema.TeamsType, schema.SlackType} {
+		for _, status := range []int{400, 401, 403, 429, 503} {
+			t.Run(fmt.Sprintf("%s/%d", kind, status), func(t *testing.T) {
+				checkFailure(t, kind, status, "", notify.GetFailureReasonFromStatusCode(status).String())
+			})
+		}
+	}
+	for code, status := range map[string]int{"ratelimited": 429, "invalid_auth": 401, "channel_not_found": 400} {
+		t.Run("slack/"+code, func(t *testing.T) {
+			body := fmt.Sprintf(`{"ok":false,"error":%q}`, code)
+			checkFailure(t, schema.SlackType, http.StatusOK, body, notify.GetFailureReasonFromStatusCode(status).String())
+		})
+	}
 }
 
 func TestHTTPConfig(t *testing.T) {

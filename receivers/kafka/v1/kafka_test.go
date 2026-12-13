@@ -535,3 +535,13 @@ func TestNotify_ExtraData(t *testing.T) {
 		})
 	}
 }
+
+func TestKafkaV3FailureReason(t *testing.T) {
+	for _, code := range []int{400, 503} {
+		body := []byte(fmt.Sprintf(`{"error_code":%d}`, code))
+		err := validateKafkaV3Response(body, http.StatusOK)
+		var failure *notify.ErrorWithReason
+		require.ErrorAs(t, err, &failure)
+		require.Equal(t, notify.GetFailureReasonFromStatusCode(code), failure.Reason)
+	}
+}

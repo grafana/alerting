@@ -356,4 +356,7 @@ func TestValidateWebhookResponse(t *testing.T) {
 	err := validateOfficeWebhookResponse([]byte("some error message"), rand.Int())
 	require.Error(t, err)
 	require.Equal(t, "some error message", err.Error())
+	var failure *notify.ErrorWithReason
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, notify.ClientErrorReason, failure.Reason)
 }
