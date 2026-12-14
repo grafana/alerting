@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"net/textproto"
+	"slices"
 
 	commoncfg "github.com/prometheus/common/config"
 
@@ -61,7 +62,19 @@ type Config struct {
 	HTML         string             `yaml:"html,omitempty" json:"html,omitempty"`
 	Text         string             `yaml:"text,omitempty" json:"text,omitempty"`
 	RequireTLS   *bool              `yaml:"require_tls,omitempty" json:"require_tls,omitempty"`
-	TLSConfig    httpcfg.TLSConfig  `yaml:"tls_config,omitempty" json:"tls_config,omitempty"`
+	TLSConfig    *httpcfg.TLSConfig `yaml:"tls_config,omitempty" json:"tls_config,omitempty"`
+	// ForceImplicitTLS controls whether to use implicit TLS (direct TLS connection).
+	// true: force use of implicit TLS (direct TLS connection)
+	// false: force disable implicit TLS (use explicit TLS/STARTTLS if required)
+	// nil (default): auto-detect based on port (465=implicit, other=explicit) for backward compatibility
+	ForceImplicitTLS *bool            `yaml:"force_implicit_tls,omitempty" json:"force_implicit_tls,omitempty"`
+	Threading        *ThreadingConfig `yaml:"threading,omitempty" json:"threading,omitempty"`
+}
+
+// ThreadingConfig configures mail threading.
+type ThreadingConfig struct {
+	Enabled      bool   `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	ThreadByDate string `yaml:"thread_by_date,omitempty" json:"thread_by_date,omitempty"`
 }
 
 // UnmarshalYAML implements the yaml.Unmarshaler interface.
@@ -87,6 +100,9 @@ func NewConfig(jsonData json.RawMessage, decrypt receivers.DecryptFunc) (Config,
 		settings.AuthSecret = decrypted
 	}
 	if decrypted, ok := decrypt.GetPath(schema.NewIntegrationFieldPath("tls_config", "key")); ok {
+		if settings.TLSConfig == nil {
+			settings.TLSConfig = &httpcfg.TLSConfig{}
+		}
 		settings.TLSConfig.Key = commoncfg.Secret(decrypted)
 	}
 	if err := settings.Validate(); err != nil {
@@ -105,8 +121,10 @@ func (c *Config) Validate() error {
 	if c.From == "" {
 		return errors.New("missing from address in email config")
 	}
-	if err := c.TLSConfig.Validate(); err != nil {
-		return fmt.Errorf("invalid tls_config: %w", err)
+	if c.TLSConfig != nil {
+		if err := c.TLSConfig.Validate(); err != nil {
+			return fmt.Errorf("invalid tls_config: %w", err)
+		}
 	}
 	return nil
 }
@@ -125,6 +143,18 @@ func (c *Config) validate() error {
 		normalizedHeaders[normalized] = v
 	}
 	c.Headers = normalizedHeaders
+
+	if c.Threading != nil && c.Threading.Enabled {
+		if _, ok := normalizedHeaders["References"]; ok {
+			return errors.New("conflicting configuration: threading.enabled conflicts with custom References header")
+		}
+		if _, ok := normalizedHeaders["In-Reply-To"]; ok {
+			return errors.New("conflicting configuration: threading.enabled conflicts with custom In-Reply-To header")
+		}
+		if !slices.Contains([]string{"none", "daily"}, c.Threading.ThreadByDate) {
+			return errors.New("threading.thread_by_date must be either 'none' or 'daily'")
+		}
+	}
 
 	return nil
 }
@@ -218,6 +248,35 @@ var Schema = schema.NewIntegrationSchemaVersion(schema.IntegrationSchemaVersion{
 			PropertyName: "headers",
 		},
 		httpcfg.V0TLSConfigOption("tls_config"),
+		{
+			Label:        "Force implicit TLS",
+			Description:  "Use implicit TLS when true, or STARTTLS if required when false. Defaults to implicit TLS on port 465.",
+			Element:      schema.ElementTypeCheckbox,
+			PropertyName: "force_implicit_tls",
+		},
+		{
+			Label:        "Email threading",
+			Description:  "Group messages for the same alert group in an email thread.",
+			Element:      schema.ElementTypeSubform,
+			PropertyName: "threading",
+			SubformOptions: []schema.Field{
+				{
+					Label:        "Enable threading",
+					Element:      schema.ElementTypeCheckbox,
+					PropertyName: "enabled",
+				},
+				{
+					Label:        "Thread by date",
+					Description:  "Select a date grouping when threading is enabled.",
+					Element:      schema.ElementTypeSelect,
+					PropertyName: "thread_by_date",
+					SelectOptions: []schema.SelectOption{
+						{Value: "none", Label: "No date grouping"},
+						{Value: "daily", Label: "Daily"},
+					},
+				},
+			},
+		},
 	},
 })
 

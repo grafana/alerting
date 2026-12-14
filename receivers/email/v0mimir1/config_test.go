@@ -15,12 +15,14 @@ package v0mimir1
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/mail"
 	"reflect"
 	"testing"
 
 	"github.com/go-kit/log"
 	"github.com/stretchr/testify/require"
+	yamlv3 "go.yaml.in/yaml/v3"
 	"gopkg.in/yaml.v2"
 
 	commoncfg "github.com/prometheus/common/config"
@@ -39,6 +41,209 @@ func TestNewNotifierWithIPv6Smarthost(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotNil(t, n)
+}
+
+// The base value field decoded omitted, null, and empty TLS settings to a zero
+// object and serialized each as {"insecure_skip_verify":false}. The optional
+// field deliberately changes only omitted/null settings to nil and omits them.
+func TestTLSOptionalDecoders(t *testing.T) {
+	const jsonSettings = `"to":"to@example.com","from":"from@example.com","smarthost":"smtp.example.com:587"`
+	const yamlSettings = "to: to@example.com\nfrom: from@example.com\nsmarthost: smtp.example.com:587\n"
+	for _, tc := range []struct {
+		name       string
+		tlsJSON    string
+		tlsYAML    string
+		serverName string
+		present    bool
+		invalid    bool
+	}{
+		{name: "omitted"},
+		{name: "null", tlsJSON: `,"tls_config":null`, tlsYAML: "tls_config: null"},
+		{name: "empty", tlsJSON: `,"tls_config":{}`, tlsYAML: "tls_config: {}", present: true},
+		{name: "scalar", tlsJSON: `,"tls_config":"bad"`, tlsYAML: "tls_config: bad", invalid: true},
+		{name: "object", tlsJSON: `,"tls_config":{"server_name":"smtp.example.com"}`, tlsYAML: "tls_config: {server_name: smtp.example.com}", serverName: "smtp.example.com", present: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, decoder := range []struct {
+				name   string
+				decode func(*Config) error
+			}{
+				{name: "native settings", decode: func(cfg *Config) error {
+					var err error
+					*cfg, err = NewConfig(json.RawMessage("{"+jsonSettings+tc.tlsJSON+"}"), receiversTesting.DecryptForTesting(nil))
+					return err
+				}},
+				{name: "direct JSON", decode: func(cfg *Config) error {
+					return json.Unmarshal([]byte("{"+jsonSettings+tc.tlsJSON+"}"), cfg)
+				}},
+				{name: "YAML v2", decode: func(cfg *Config) error {
+					return yaml.UnmarshalStrict([]byte(yamlSettings+tc.tlsYAML), cfg)
+				}},
+				{name: "YAML v3", decode: func(cfg *Config) error {
+					return yamlv3.Unmarshal([]byte(yamlSettings+tc.tlsYAML), cfg)
+				}},
+			} {
+				t.Run(decoder.name, func(t *testing.T) {
+					var cfg Config
+					err := decoder.decode(&cfg)
+					if tc.invalid {
+						require.Error(t, err)
+						return
+					}
+					require.NoError(t, err)
+					if tc.present {
+						require.Equal(t, &httpcfg.TLSConfig{ServerName: tc.serverName}, cfg.TLSConfig)
+					} else {
+						require.Nil(t, cfg.TLSConfig)
+					}
+					require.NoError(t, cfg.Validate())
+					encoded, err := json.Marshal(cfg)
+					require.NoError(t, err)
+					var settings map[string]json.RawMessage
+					require.NoError(t, json.Unmarshal(encoded, &settings))
+					if !tc.present {
+						require.NotContains(t, settings, "tls_config")
+						return
+					}
+					want := `{"insecure_skip_verify":false}`
+					if tc.serverName != "" {
+						want = fmt.Sprintf(`{"insecure_skip_verify":false,"server_name":%q}`, tc.serverName)
+					}
+					require.JSONEq(t, want, string(settings["tls_config"]))
+				})
+			}
+		})
+	}
+}
+
+func TestForceImplicitTLSSettings(t *testing.T) {
+	const required = `"to":"to@example.com","from":"from@example.com","smarthost":"localhost:465"`
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  *bool
+	}{
+		{name: "omitted"},
+		{name: "null", input: `,"force_implicit_tls":null`},
+		{name: "enabled", input: `,"force_implicit_tls":true`, want: new(true)},
+		{name: "disabled", input: `,"force_implicit_tls":false`, want: new(false)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := NewConfig(json.RawMessage("{"+required+tc.input+"}"), receiversTesting.DecryptForTesting(nil))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, cfg.ForceImplicitTLS)
+			encoded, err := receivers.PlainSecretsJSON.Marshal(cfg)
+			require.NoError(t, err)
+			var stored map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(encoded, &stored))
+			if tc.want == nil {
+				require.NotContains(t, stored, "force_implicit_tls")
+			} else {
+				require.Equal(t, json.RawMessage(fmt.Sprint(*tc.want)), stored["force_implicit_tls"])
+			}
+			reloaded, err := NewConfig(encoded, receiversTesting.DecryptForTesting(nil))
+			require.NoError(t, err)
+			require.Equal(t, cfg, reloaded)
+		})
+	}
+}
+
+func TestNewConfigInvalidTLSAndThreading(t *testing.T) {
+	const required = `"to":"to@example.com","from":"from@example.com","smarthost":"localhost:465"`
+	for _, tc := range []struct {
+		name, extra, wantError string
+	}{
+		{name: "string TLS override", extra: `,"force_implicit_tls":"true"`, wantError: "cannot unmarshal string"},
+		{name: "padded threading date", extra: `,"threading":{"enabled":true,"thread_by_date":" daily "}`, wantError: "threading.thread_by_date must be either 'none' or 'daily'"},
+		{name: "unsupported threading date", extra: `,"threading":{"enabled":true,"thread_by_date":"weekly"}`, wantError: "threading.thread_by_date must be either 'none' or 'daily'"},
+		{name: "overlong threading date", extra: `,"threading":{"enabled":true,"thread_by_date":"daily-daily-daily-daily"}`, wantError: "threading.thread_by_date must be either 'none' or 'daily'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := NewConfig(json.RawMessage("{"+required+tc.extra+"}"), receiversTesting.DecryptForTesting(nil))
+			require.ErrorContains(t, err, tc.wantError)
+		})
+	}
+}
+
+func TestTLSOptionalDecryptedKey(t *testing.T) {
+	for _, tlsSettings := range []string{"", `,"tls_config":null`, `,"tls_config":{}`} {
+		t.Run(tlsSettings, func(t *testing.T) {
+			settings := json.RawMessage(`{"to":"to@example.com","from":"from@example.com","smarthost":"smtp.example.com:587"` + tlsSettings + `}`)
+			_, err := NewConfig(settings, receiversTesting.DecryptForTesting(map[string][]byte{
+				"tls_config.key": []byte("synthetic-key"),
+			}))
+			require.EqualError(t, err, "invalid tls_config: cert must be configured when a client key is configured")
+		})
+	}
+}
+
+func TestThreadingOptionalSettings(t *testing.T) {
+	const required = `"to":"to@example.com","from":"from@example.com","smarthost":"smtp.example.com:587"`
+	for _, tc := range []struct {
+		name string
+		wire string
+		want *ThreadingConfig
+	}{
+		{name: "omitted"},
+		{name: "null", wire: `,"threading":null`},
+		{name: "empty", wire: `,"threading":{}`, want: &ThreadingConfig{}},
+		{name: "explicitly disabled", wire: `,"threading":{"enabled":false}`, want: &ThreadingConfig{}},
+		{name: "disabled with date", wire: `,"threading":{"enabled":false,"thread_by_date":"daily"}`, want: &ThreadingConfig{ThreadByDate: "daily"}},
+		{name: "enabled", wire: `,"threading":{"enabled":true,"thread_by_date":"none"}`, want: &ThreadingConfig{Enabled: true, ThreadByDate: "none"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := []byte("{" + required + tc.wire + "}")
+			loaded, err := NewConfig(input, receiversTesting.DecryptForTesting(nil))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, loaded.Threading)
+			for _, decode := range []func([]byte, any) error{json.Unmarshal, yaml.UnmarshalStrict, yamlv3.Unmarshal} {
+				var cfg Config
+				require.NoError(t, decode(input, &cfg))
+				require.Equal(t, tc.want, cfg.Threading)
+			}
+
+			stored, err := receivers.PlainSecretsJSON.Marshal(loaded)
+			require.NoError(t, err)
+			var fields map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(stored, &fields))
+			if tc.want == nil {
+				require.NotContains(t, fields, "threading")
+			} else {
+				require.Contains(t, fields, "threading")
+			}
+			reloaded, err := NewConfig(stored, receiversTesting.DecryptForTesting(nil))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, reloaded.Threading)
+		})
+	}
+}
+
+func TestThreadingValidation(t *testing.T) {
+	const required = `"to":"to@example.com","from":"from@example.com","smarthost":"smtp.example.com:587"`
+	for _, tc := range []struct {
+		name, extra, wantError string
+	}{
+		{name: "omitted"},
+		{name: "null", extra: `,"threading":null`},
+		{name: "empty", extra: `,"threading":{}`},
+		{name: "disabled", extra: `,"threading":{"enabled":false,"thread_by_date":"unused"},"headers":{"references":"custom"}`},
+		{name: "daily", extra: `,"threading":{"enabled":true,"thread_by_date":"daily"}`},
+		{name: "none", extra: `,"threading":{"enabled":true,"thread_by_date":"none"}`},
+		{name: "invalid date", extra: `,"threading":{"enabled":true,"thread_by_date":"weekly"}`, wantError: "threading.thread_by_date must be either 'none' or 'daily'"},
+		{name: "missing date", extra: `,"threading":{"enabled":true}`, wantError: "threading.thread_by_date must be either 'none' or 'daily'"},
+		{name: "references conflict", extra: `,"threading":{"enabled":true,"thread_by_date":"none"},"headers":{"references":"custom"}`, wantError: "conflicts with custom References header"},
+		{name: "in-reply-to conflict", extra: `,"threading":{"enabled":true,"thread_by_date":"none"},"headers":{"in-reply-to":"custom"}`, wantError: "conflicts with custom In-Reply-To header"},
+		{name: "scalar", extra: `,"threading":true`, wantError: "failed to unmarshal settings"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := NewConfig(json.RawMessage("{"+required+tc.extra+"}"), receiversTesting.DecryptForTesting(nil))
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
 }
 
 func TestEmailToIsPresent(t *testing.T) {
@@ -249,7 +454,7 @@ func TestNewConfig(t *testing.T) {
 				Smarthost:      receivers.HostPort{Host: "smtp", Port: "587"},
 				Headers:        map[string]string{},
 				HTML:           DefaultConfig.HTML,
-				TLSConfig: httpcfg.TLSConfig{
+				TLSConfig: &httpcfg.TLSConfig{
 					Cert: "cert-pem",
 					Key:  commoncfg.Secret("tls-private-key"),
 				},
@@ -277,7 +482,7 @@ func TestNewConfig(t *testing.T) {
 				AuthSecret:     "sec",
 				Headers:        map[string]string{},
 				HTML:           DefaultConfig.HTML,
-				TLSConfig: httpcfg.TLSConfig{
+				TLSConfig: &httpcfg.TLSConfig{
 					Cert: "cert-pem",
 					Key:  commoncfg.Secret("key"),
 				},
@@ -367,7 +572,7 @@ func TestValidate(t *testing.T) {
 		},
 		{
 			name:        "Invalid TLS config",
-			mutate:      func(cfg *Config) { cfg.TLSConfig = httpcfg.TLSConfig{Key: "key-without-cert"} },
+			mutate:      func(cfg *Config) { cfg.TLSConfig = &httpcfg.TLSConfig{Key: "key-without-cert"} },
 			expectedErr: "invalid tls_config",
 		},
 	}
