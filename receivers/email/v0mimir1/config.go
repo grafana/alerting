@@ -18,7 +18,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/mail"
 	"net/textproto"
+	"strings"
 
 	commoncfg "github.com/prometheus/common/config"
 
@@ -107,6 +109,26 @@ func (c *Config) Validate() error {
 	}
 	if err := c.TLSConfig.Validate(); err != nil {
 		return fmt.Errorf("invalid tls_config: %w", err)
+	}
+	// Check literal envelope addresses with the same parser as Notify.
+	// Notify checks fields that contain template actions after rendering.
+	if !strings.Contains(c.To, "{{") {
+		addrs, err := mail.ParseAddressList(c.To)
+		if err != nil {
+			return errors.New("invalid to address list in email config")
+		}
+		if len(addrs) == 0 {
+			return errors.New("missing to address in email config")
+		}
+	}
+	if !strings.Contains(c.From, "{{") {
+		addrs, err := mail.ParseAddressList(c.From)
+		if err != nil {
+			return errors.New("invalid from address list in email config")
+		}
+		if len(addrs) != 1 {
+			return errors.New("expected exactly one from address in email config")
+		}
 	}
 	return nil
 }
