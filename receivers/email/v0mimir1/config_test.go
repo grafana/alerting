@@ -350,6 +350,8 @@ func TestNewConfigLiteralAddresses(t *testing.T) {
 		{name: "empty sender", to: to, from: "", wantErr: "missing from address in email config"},
 		{name: "null sender", to: to, from: nil, wantErr: "missing from address in email config"},
 		{name: "existing address list syntax", to: `"Last, First" <to@example.com>, , other@example.com`, from: "Sender: from@example.com;"},
+		{name: "padded addresses are unchanged", to: "  to@example.com  ", from: "  from@example.com  "},
+		{name: "multibyte display names are unchanged", to: `"Zoë" <to@example.com>`, from: `"李" <from@example.com>`},
 		{name: "templates defer validation", to: templateTo, from: templateFrom},
 		{name: "sender template does not exempt literal recipient", to: "not-an-address", from: templateFrom, wantErr: "invalid to address list in email config"},
 		{name: "recipient template does not exempt literal sender", to: templateTo, from: "not-an-address", wantErr: "invalid from address list in email config"},
