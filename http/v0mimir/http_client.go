@@ -68,9 +68,6 @@ func (o *OAuth2) Validate() error {
 	if err := o.ProxyConfig.Validate(); err != nil {
 		return fmt.Errorf("invalid proxy config: %w", err)
 	}
-	if err := o.TLSConfig.Validate(); err != nil {
-		return fmt.Errorf("invalid tls_config: %w", err)
-	}
 	return nil
 }
 
@@ -193,9 +190,6 @@ func (c *HTTPClientConfig) Validate() error {
 		if err := c.HTTPHeaders.Validate(); err != nil {
 			return fmt.Errorf("invalid http_headers: %w", err)
 		}
-	}
-	if err := c.TLSConfig.Validate(); err != nil {
-		return fmt.Errorf("invalid tls_config: %w", err)
 	}
 	return nil
 }

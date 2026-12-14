@@ -20,8 +20,6 @@ import (
 	"fmt"
 	"net/textproto"
 
-	commoncfg "github.com/prometheus/common/config"
-
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
 	"github.com/grafana/alerting/receivers"
 	"github.com/grafana/alerting/receivers/schema"
@@ -61,29 +59,7 @@ type Config struct {
 	HTML         string             `yaml:"html,omitempty" json:"html,omitempty"`
 	Text         string             `yaml:"text,omitempty" json:"text,omitempty"`
 	RequireTLS   *bool              `yaml:"require_tls,omitempty" json:"require_tls,omitempty"`
-	TLSConfig    TLSConfig          `yaml:"tls_config,omitempty" json:"tls_config,omitempty"`
-}
-
-// TLSConfig configures TLS for legacy email.
-type TLSConfig struct {
-	// Mimir does not support inline CA, certificate, or private key material.
-	// CA   string           `yaml:"ca,omitempty" json:"ca,omitempty"`
-	// Cert string           `yaml:"cert,omitempty" json:"cert,omitempty"`
-	// Key  commoncfg.Secret `yaml:"key,omitempty" json:"key,omitempty"`
-	ServerName         string               `yaml:"server_name,omitempty" json:"server_name,omitempty"`
-	InsecureSkipVerify bool                 `yaml:"insecure_skip_verify" json:"insecure_skip_verify"`
-	MinVersion         commoncfg.TLSVersion `yaml:"min_version,omitempty" json:"min_version,omitempty"`
-	MaxVersion         commoncfg.TLSVersion `yaml:"max_version,omitempty" json:"max_version,omitempty"`
-}
-
-// ToCommonTLSConfig returns the supported options in the Prometheus TLS configuration format.
-func (c TLSConfig) ToCommonTLSConfig() commoncfg.TLSConfig {
-	return commoncfg.TLSConfig{
-		ServerName:         c.ServerName,
-		InsecureSkipVerify: c.InsecureSkipVerify,
-		MinVersion:         c.MinVersion,
-		MaxVersion:         c.MaxVersion,
-	}
+	TLSConfig    httpcfg.TLSConfig  `yaml:"tls_config,omitempty" json:"tls_config,omitempty"`
 }
 
 // UnmarshalYAML implements the yaml.Unmarshaler interface.

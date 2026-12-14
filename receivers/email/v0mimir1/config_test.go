@@ -26,6 +26,7 @@ import (
 	yamlv3 "go.yaml.in/yaml/v3"
 	"gopkg.in/yaml.v2"
 
+	httpcfg "github.com/grafana/alerting/http/v0mimir"
 	"github.com/grafana/alerting/receivers"
 	receiversTesting "github.com/grafana/alerting/receivers/testing"
 	"github.com/grafana/alerting/templates"
@@ -325,7 +326,7 @@ func TestNewConfig_TLSOptions(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		options string
-		want    TLSConfig
+		want    httpcfg.TLSConfig
 		invalid bool
 	}{
 		{name: "omitted"},
@@ -336,7 +337,7 @@ func TestNewConfig_TLSOptions(t *testing.T) {
 		{
 			name:    "supported options",
 			options: `,"tls_config":{"server_name":"smtp.example.com","insecure_skip_verify":true,"min_version":"TLS12","max_version":"TLS13"}`,
-			want: TLSConfig{
+			want: httpcfg.TLSConfig{
 				ServerName:         "smtp.example.com",
 				InsecureSkipVerify: true,
 				MinVersion:         tls.VersionTLS12,
@@ -376,7 +377,7 @@ func TestTypedConfig_TLSOptions(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		options string
-		want    TLSConfig
+		want    httpcfg.TLSConfig
 		invalid bool
 	}{
 		{name: "omitted"},
@@ -386,7 +387,7 @@ func TestTypedConfig_TLSOptions(t *testing.T) {
 		{
 			name:    "supported object",
 			options: `,"tls_config":{"server_name":"smtp.example.com","insecure_skip_verify":true,"min_version":"TLS12","max_version":"TLS13"}`,
-			want: TLSConfig{
+			want: httpcfg.TLSConfig{
 				ServerName:         "smtp.example.com",
 				InsecureSkipVerify: true,
 				MinVersion:         tls.VersionTLS12,

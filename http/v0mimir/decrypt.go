@@ -39,15 +39,6 @@ func DecryptHTTPConfig(prefix string, cfg *HTTPClientConfig, decrypt receivers.D
 	if secret, ok := decrypt.GetPath(p(prefix, "bearer_token")); ok {
 		cfg.BearerToken = commoncfg.Secret(secret)
 	}
-	if secret, ok := decrypt.GetPath(p(prefix, "tls_config", "key")); ok {
-		cfg.TLSConfig.Key = commoncfg.Secret(secret)
-	}
-	if secret, ok := decrypt.GetPath(p(prefix, "oauth2", "tls_config", "key")); ok {
-		if cfg.OAuth2 == nil {
-			cfg.OAuth2 = &OAuth2{}
-		}
-		cfg.OAuth2.TLSConfig.Key = commoncfg.Secret(secret)
-	}
 	for name, header := range cfg.HTTPHeaders {
 		secrets, err := decryptSecretList(decrypt, p(prefix, "http_headers", name))
 		if err != nil {

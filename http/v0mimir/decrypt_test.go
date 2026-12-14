@@ -77,26 +77,13 @@ func TestDecryptHTTPConfig(t *testing.T) {
 			},
 		},
 		{
-			name:    "TLS config key",
-			cfg:     &HTTPClientConfig{},
-			secrets: map[string][]byte{"http_config.tls_config.key": []byte("tls-key")},
-			expectedCfg: &HTTPClientConfig{
-				TLSConfig: TLSConfig{
-					Key: "tls-key",
-				},
+			name: "TLS settings cannot be restored from old secure keys",
+			cfg:  &HTTPClientConfig{},
+			secrets: map[string][]byte{
+				"http_config.tls_config.key":        []byte("synthetic-tls-key"),
+				"http_config.oauth2.tls_config.key": []byte("synthetic-oauth-tls-key"),
 			},
-		},
-		{
-			name:    "OAuth2 TLS config key",
-			cfg:     &HTTPClientConfig{},
-			secrets: map[string][]byte{"http_config.oauth2.tls_config.key": []byte("oauth-tls-key")},
-			expectedCfg: &HTTPClientConfig{
-				OAuth2: &OAuth2{
-					TLSConfig: TLSConfig{
-						Key: "oauth-tls-key",
-					},
-				},
-			},
+			expectedCfg: &HTTPClientConfig{},
 		},
 		{
 			name: "All scalar secrets at once",
@@ -114,10 +101,8 @@ func TestDecryptHTTPConfig(t *testing.T) {
 				Authorization: &Authorization{Credentials: "creds"},
 				OAuth2: &OAuth2{
 					ClientSecret: "cs",
-					TLSConfig:    TLSConfig{Key: "otk"},
 				},
 				BearerToken: "bt",
-				TLSConfig:   TLSConfig{Key: "tk"},
 			},
 		},
 		{

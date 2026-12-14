@@ -195,13 +195,7 @@ func UpstreamReceiverToDefinitionReceiver(r config.Receiver) Receiver {
 			HTML:           c.HTML,
 			Text:           c.Text,
 			RequireTLS:     c.RequireTLS,
-			// Leave unsupported TLS fields out of the conversion so the import round trip detects them.
-			TLSConfig: email_v0mimir1.TLSConfig{
-				ServerName:         c.TLSConfig.ServerName,
-				InsecureSkipVerify: c.TLSConfig.InsecureSkipVerify,
-				MinVersion:         c.TLSConfig.MinVersion,
-				MaxVersion:         c.TLSConfig.MaxVersion,
-			},
+			TLSConfig:      httpcfg.FromCommonTLSConfig(c.TLSConfig),
 		})
 	}
 
@@ -468,7 +462,7 @@ func DefinitionReceiverToUpstreamReceiver(r Receiver) config.Receiver {
 			HTML:           c.HTML,
 			Text:           c.Text,
 			RequireTLS:     c.RequireTLS,
-			TLSConfig:      c.TLSConfig.ToCommonTLSConfig(),
+			TLSConfig:      httpcfg.ToCommonTLSConfig(c.TLSConfig),
 		})
 	}
 

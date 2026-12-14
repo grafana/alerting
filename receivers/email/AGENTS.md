@@ -4,4 +4,4 @@ The legacy `v0mimir1` inline TLS restriction follows Mimir's tenant configuratio
 
 ## Upstream deviations
 
-- Legacy email settings cannot represent inline TLS CA, certificate, or key material. The Grafana import round trip detects the loss of any nonempty value and rejects the import. File-backed fields remain unsupported. Native email v1 is not affected.
+- Legacy email uses the shared v0 TLS configuration. It cannot represent inline TLS CA, certificate, or key material. The Grafana import round trip detects the loss of any nonempty value and rejects the import. File-backed fields remain unsupported. Native email v1 is not affected.
