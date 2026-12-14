@@ -11,6 +11,7 @@ const FullValidConfigForTesting = `{
 	"issue_type":         	"Test Issue Type",
 	"reopen_transition":  	"Test Reopen Transition",
 	"resolve_transition": 	"Test Resolve Transition",
+	"resolve_resolution": 	"Test Resolve Resolution",
 	"wont_fix_resolution":	"Test Won't Fix Resolution",
 	"reopen_duration":    	"1m",
 	"dedup_key_field":    	"10000",

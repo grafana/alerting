@@ -853,6 +853,7 @@ func TestNotify(t *testing.T) {
 		t.Run("reopen the issue if it's status is done", func(t *testing.T) {
 			cfg := cfg
 			cfg.ReopenTransition = "quickly"
+			cfg.ResolveResolution = "Done" // must not be sent with the reopen transition
 
 			// API presets
 			transition := idNameValue{
@@ -1129,6 +1130,23 @@ func TestNotify(t *testing.T) {
 					ID: transition.ID,
 				},
 			})), transitionRequest.Body)
+
+			t.Run("sets the resolution if ResolveResolution is set", func(t *testing.T) {
+				mock.Calls = nil
+				cfg := cfg
+				cfg.ResolveResolution = "Done"
+
+				n := New(cfg, receivers.Metadata{}, tmpl, mock, log.NewNopLogger())
+				retry, err := n.Notify(ctx, alert)
+				require.NoError(t, err)
+				require.False(t, retry)
+				require.Len(t, mock.Calls, 4)
+
+				transitionRequest := mock.Calls[3].Args[2].(*receivers.SendWebhookSettings)
+				assert.Equal(t, baseURL+fmt.Sprintf("/issue/%s/transitions", issueKey), transitionRequest.URL)
+				assert.Equal(t, "POST", transitionRequest.HTTPMethod)
+				assert.JSONEq(t, `{"transition":{"id":"1234"},"fields":{"resolution":{"name":"Done"}}}`, transitionRequest.Body)
+			})
 
 			t.Run("do not resolve if ResolveTransition is empty", func(t *testing.T) {
 				mock.Calls = nil
