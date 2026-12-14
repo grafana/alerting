@@ -61,7 +61,29 @@ type Config struct {
 	HTML         string             `yaml:"html,omitempty" json:"html,omitempty"`
 	Text         string             `yaml:"text,omitempty" json:"text,omitempty"`
 	RequireTLS   *bool              `yaml:"require_tls,omitempty" json:"require_tls,omitempty"`
-	TLSConfig    httpcfg.TLSConfig  `yaml:"tls_config,omitempty" json:"tls_config,omitempty"`
+	TLSConfig    TLSConfig          `yaml:"tls_config,omitempty" json:"tls_config,omitempty"`
+}
+
+// TLSConfig configures TLS for legacy email.
+type TLSConfig struct {
+	// Mimir does not support inline CA, certificate, or private key material.
+	// CA   string           `yaml:"ca,omitempty" json:"ca,omitempty"`
+	// Cert string           `yaml:"cert,omitempty" json:"cert,omitempty"`
+	// Key  commoncfg.Secret `yaml:"key,omitempty" json:"key,omitempty"`
+	ServerName         string               `yaml:"server_name,omitempty" json:"server_name,omitempty"`
+	InsecureSkipVerify bool                 `yaml:"insecure_skip_verify" json:"insecure_skip_verify"`
+	MinVersion         commoncfg.TLSVersion `yaml:"min_version,omitempty" json:"min_version,omitempty"`
+	MaxVersion         commoncfg.TLSVersion `yaml:"max_version,omitempty" json:"max_version,omitempty"`
+}
+
+// ToCommonTLSConfig returns the supported options in the Prometheus TLS configuration format.
+func (c TLSConfig) ToCommonTLSConfig() commoncfg.TLSConfig {
+	return commoncfg.TLSConfig{
+		ServerName:         c.ServerName,
+		InsecureSkipVerify: c.InsecureSkipVerify,
+		MinVersion:         c.MinVersion,
+		MaxVersion:         c.MaxVersion,
+	}
 }
 
 // UnmarshalYAML implements the yaml.Unmarshaler interface.
@@ -86,9 +108,6 @@ func NewConfig(jsonData json.RawMessage, decrypt receivers.DecryptFunc) (Config,
 	if decrypted, ok := decrypt.DecryptSecret("auth_secret"); ok {
 		settings.AuthSecret = decrypted
 	}
-	if decrypted, ok := decrypt.GetPath(schema.NewIntegrationFieldPath("tls_config", "key")); ok {
-		settings.TLSConfig.Key = commoncfg.Secret(decrypted)
-	}
 	if err := settings.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -104,9 +123,6 @@ func (c *Config) Validate() error {
 	}
 	if c.From == "" {
 		return errors.New("missing from address in email config")
-	}
-	if err := c.TLSConfig.Validate(); err != nil {
-		return fmt.Errorf("invalid tls_config: %w", err)
 	}
 	return nil
 }

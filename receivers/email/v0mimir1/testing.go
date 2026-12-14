@@ -1,9 +1,6 @@
 package v0mimir1
 
-import (
-	httpcfg "github.com/grafana/alerting/http/v0mimir"
-	"github.com/grafana/alerting/receivers"
-)
+import "github.com/grafana/alerting/receivers"
 
 const FullValidConfigForTesting = `{
 	"to": "team@example.com",
@@ -28,7 +25,6 @@ const FullValidConfigForTesting = `{
 // GetFullValidConfig returns a fully populated Config struct with all fields
 // set to non-zero values.
 func GetFullValidConfig() Config {
-	requireTLS := true
 	cfg := DefaultConfig
 	cfg.To = "test@example.com"
 	cfg.From = "sender@example.com"
@@ -41,8 +37,8 @@ func GetFullValidConfig() Config {
 	cfg.Headers = map[string]string{"X-Custom": "value"}
 	cfg.HTML = "<h1>Test</h1>"
 	cfg.Text = "Test"
-	cfg.RequireTLS = &requireTLS
-	cfg.TLSConfig = httpcfg.TLSConfig{
+	cfg.RequireTLS = new(true)
+	cfg.TLSConfig = TLSConfig{
 		InsecureSkipVerify: true,
 		ServerName:         "smtp.example.com",
 	}
