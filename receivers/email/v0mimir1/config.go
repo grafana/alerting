@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"net/textproto"
 
+	commoncfg "github.com/prometheus/common/config"
+
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
 	"github.com/grafana/alerting/receivers"
 	"github.com/grafana/alerting/receivers/schema"
@@ -84,6 +86,9 @@ func NewConfig(jsonData json.RawMessage, decrypt receivers.DecryptFunc) (Config,
 	if decrypted, ok := decrypt.DecryptSecret("auth_secret"); ok {
 		settings.AuthSecret = decrypted
 	}
+	if decrypted, ok := decrypt.GetPath(schema.NewIntegrationFieldPath("tls_config", "key")); ok {
+		settings.TLSConfig.Key = commoncfg.Secret(decrypted)
+	}
 	if err := settings.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -99,6 +104,9 @@ func (c *Config) Validate() error {
 	}
 	if c.From == "" {
 		return errors.New("missing from address in email config")
+	}
+	if err := c.TLSConfig.Validate(); err != nil {
+		return fmt.Errorf("invalid tls_config: %w", err)
 	}
 	return nil
 }

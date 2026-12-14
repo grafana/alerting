@@ -28,6 +28,7 @@ const FullValidConfigForTesting = `{
 // GetFullValidConfig returns a fully populated Config struct with all fields
 // set to non-zero values.
 func GetFullValidConfig() Config {
+	requireTLS := true
 	cfg := DefaultConfig
 	cfg.To = "test@example.com"
 	cfg.From = "sender@example.com"
@@ -40,7 +41,7 @@ func GetFullValidConfig() Config {
 	cfg.Headers = map[string]string{"X-Custom": "value"}
 	cfg.HTML = "<h1>Test</h1>"
 	cfg.Text = "Test"
-	cfg.RequireTLS = new(true)
+	cfg.RequireTLS = &requireTLS
 	cfg.TLSConfig = httpcfg.TLSConfig{
 		InsecureSkipVerify: true,
 		ServerName:         "smtp.example.com",

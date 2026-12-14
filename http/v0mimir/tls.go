@@ -15,6 +15,8 @@
 package v0mimir
 
 import (
+	"errors"
+
 	commoncfg "github.com/prometheus/common/config"
 
 	"github.com/grafana/alerting/receivers/schema"
@@ -22,10 +24,12 @@ import (
 
 // TLSConfig configures the options for TLS connections.
 type TLSConfig struct {
-	// Mimir rejects nonempty inline CA, certificate, or private key material.
-	// CA   string           `yaml:"ca,omitempty" json:"ca,omitempty"`
-	// Cert string           `yaml:"cert,omitempty" json:"cert,omitempty"`
-	// Key  commoncfg.Secret `yaml:"key,omitempty" json:"key,omitempty"`
+	// Text of the CA cert to use for the targets.
+	CA string `yaml:"ca,omitempty" json:"ca,omitempty"`
+	// Text of the client cert file for the targets.
+	Cert string `yaml:"cert,omitempty" json:"cert,omitempty"`
+	// Text of the client key file for the targets.
+	Key commoncfg.Secret `yaml:"key,omitempty" json:"key,omitempty"`
 	// Used to verify the hostname for the targets.
 	ServerName string `yaml:"server_name,omitempty" json:"server_name,omitempty"`
 	// Disable target certificate validation.
@@ -36,14 +40,67 @@ type TLSConfig struct {
 	MaxVersion commoncfg.TLSVersion `yaml:"max_version,omitempty" json:"max_version,omitempty"`
 }
 
+// UnmarshalYAML implements the yaml.Unmarshaler interface.
+func (c *TLSConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
+	type plain TLSConfig
+	if err := unmarshal((*plain)(c)); err != nil {
+		return err
+	}
+	return c.validate()
+}
+
+func (c *TLSConfig) Validate() error {
+	return c.validate()
+}
+
+// validate validates the TLSConfig to check that client cert and key are both
+// configured or both absent.
+func (c *TLSConfig) validate() error {
+	if c.usingClientCert() && !c.usingClientKey() {
+		return errors.New("key must be configured when a client certificate is configured")
+	} else if c.usingClientKey() && !c.usingClientCert() {
+		return errors.New("cert must be configured when a client key is configured")
+	}
+	return nil
+}
+
+func (c *TLSConfig) usingClientCert() bool {
+	return len(c.Cert) > 0
+}
+
+func (c *TLSConfig) usingClientKey() bool {
+	return len(c.Key) > 0
+}
+
 func V0TLSConfigOption(propertyName string) schema.Field {
-	// Fields CA, Cert and Key are not allowed in V0 integrations. The restriction comes from Mimir
 	return schema.Field{
 		Label:        "TLS config",
 		Description:  "Configures the TLS settings.",
 		PropertyName: propertyName,
 		Element:      schema.ElementTypeSubform,
 		SubformOptions: []schema.Field{
+			{
+				Label:        "CA Certificate",
+				Description:  "Certificate in PEM format to use when verifying the server's certificate chain.",
+				Element:      schema.ElementTypeTextArea,
+				InputType:    schema.InputTypeText,
+				PropertyName: "ca",
+			},
+			{
+				Label:        "Client Certificate",
+				Description:  "Client certificate in PEM format to use when connecting to the server.",
+				Element:      schema.ElementTypeTextArea,
+				InputType:    schema.InputTypeText,
+				PropertyName: "cert",
+			},
+			{
+				Label:        "Client Key",
+				Description:  "Client key in PEM format to use when connecting to the server.",
+				Element:      schema.ElementTypeTextArea,
+				InputType:    schema.InputTypeText,
+				PropertyName: "key",
+				Secure:       true,
+			},
 			{
 				Label:        "Server name",
 				Description:  "ServerName extension to indicate the name of the server.",

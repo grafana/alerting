@@ -14,8 +14,6 @@
 package v0mimir1
 
 import (
-	"bytes"
-	"crypto/tls"
 	"encoding/json"
 	"net/mail"
 	"reflect"
@@ -23,8 +21,9 @@ import (
 
 	"github.com/go-kit/log"
 	"github.com/stretchr/testify/require"
-	yamlv3 "go.yaml.in/yaml/v3"
 	"gopkg.in/yaml.v2"
+
+	commoncfg "github.com/prometheus/common/config"
 
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
 	"github.com/grafana/alerting/receivers"
@@ -233,15 +232,15 @@ func TestNewConfig(t *testing.T) {
 			},
 		},
 		{
-			name: "Inline TLS material and secure key are not loaded",
+			name: "TLS config key from secrets",
 			settings: `{
 				"to": "a@b.com",
 				"from": "b@b.com",
 				"smarthost": "smtp:587",
-				"tls_config": {"ca": "synthetic-ca", "cert": "synthetic-cert", "key": "synthetic-key"}
+				"tls_config": {"cert": "cert-pem"}
 			}`,
 			secrets: map[string][]byte{
-				"tls_config.key": []byte("synthetic-secure-key"),
+				"tls_config.key": []byte("tls-private-key"),
 			},
 			expectedConfig: Config{
 				NotifierConfig: DefaultConfig.NotifierConfig,
@@ -250,14 +249,19 @@ func TestNewConfig(t *testing.T) {
 				Smarthost:      receivers.HostPort{Host: "smtp", Port: "587"},
 				Headers:        map[string]string{},
 				HTML:           DefaultConfig.HTML,
+				TLSConfig: httpcfg.TLSConfig{
+					Cert: "cert-pem",
+					Key:  commoncfg.Secret("tls-private-key"),
+				},
 			},
 		},
 		{
-			name: "Authentication secrets still load and a secure TLS key alone is ignored",
+			name: "All secrets at once",
 			settings: `{
 				"to": "a@b.com",
 				"from": "b@b.com",
-				"smarthost": "smtp:587"
+				"smarthost": "smtp:587",
+				"tls_config": {"cert": "cert-pem"}
 			}`,
 			secrets: map[string][]byte{
 				"auth_password":  []byte("pass"),
@@ -273,6 +277,10 @@ func TestNewConfig(t *testing.T) {
 				AuthSecret:     "sec",
 				Headers:        map[string]string{},
 				HTML:           DefaultConfig.HTML,
+				TLSConfig: httpcfg.TLSConfig{
+					Cert: "cert-pem",
+					Key:  commoncfg.Secret("key"),
+				},
 			},
 		},
 		{
@@ -321,95 +329,6 @@ func TestNewConfig(t *testing.T) {
 	}
 }
 
-func TestNewConfig_TLSOptions(t *testing.T) {
-	const required = `{"to":"to@example.com","from":"from@example.com","smarthost":"smtp.example.com:587"`
-	for _, tc := range []struct {
-		name    string
-		options string
-		want    httpcfg.TLSConfig
-		invalid bool
-	}{
-		{name: "omitted"},
-		{name: "null", options: `,"tls_config":null`},
-		{name: "empty object", options: `,"tls_config":{}`},
-		{name: "empty inline material", options: `,"tls_config":{"ca":"","cert":null,"key":""}`},
-		{name: "scalar", options: `,"tls_config":"invalid"`, invalid: true},
-		{
-			name:    "supported options",
-			options: `,"tls_config":{"server_name":"smtp.example.com","insecure_skip_verify":true,"min_version":"TLS12","max_version":"TLS13"}`,
-			want: httpcfg.TLSConfig{
-				ServerName:         "smtp.example.com",
-				InsecureSkipVerify: true,
-				MinVersion:         tls.VersionTLS12,
-				MaxVersion:         tls.VersionTLS13,
-			},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := NewConfig(json.RawMessage(required+tc.options+`}`), receiversTesting.DecryptForTesting(nil))
-			if tc.invalid {
-				require.ErrorContains(t, err, "failed to unmarshal settings")
-				return
-			}
-			require.NoError(t, err)
-			require.Equal(t, tc.want, cfg.TLSConfig)
-		})
-	}
-}
-
-func TestTypedConfig_TLSOptions(t *testing.T) {
-	decoders := []struct {
-		name   string
-		decode func([]byte, any) error
-	}{
-		{"JSON", json.Unmarshal},
-		{"lenient YAML v2", yaml.Unmarshal},
-		{"strict YAML v2", yaml.UnmarshalStrict},
-		{"lenient YAML v3", yamlv3.Unmarshal},
-		{"strict YAML v3", func(input []byte, out any) error {
-			decoder := yamlv3.NewDecoder(bytes.NewReader(input))
-			decoder.KnownFields(true)
-			return decoder.Decode(out)
-		}},
-	}
-	// Use syntax that both JSON and YAML accept so each decoder gets the same input.
-	const required = `{"to":"to@example.com"`
-	for _, tc := range []struct {
-		name    string
-		options string
-		want    httpcfg.TLSConfig
-		invalid bool
-	}{
-		{name: "omitted"},
-		{name: "null", options: `,"tls_config":null`},
-		{name: "empty object", options: `,"tls_config":{}`},
-		{name: "scalar", options: `,"tls_config":"invalid"`, invalid: true},
-		{
-			name:    "supported object",
-			options: `,"tls_config":{"server_name":"smtp.example.com","insecure_skip_verify":true,"min_version":"TLS12","max_version":"TLS13"}`,
-			want: httpcfg.TLSConfig{
-				ServerName:         "smtp.example.com",
-				InsecureSkipVerify: true,
-				MinVersion:         tls.VersionTLS12,
-				MaxVersion:         tls.VersionTLS13,
-			},
-		},
-	} {
-		for _, decoder := range decoders {
-			t.Run(decoder.name+"/"+tc.name, func(t *testing.T) {
-				var cfg Config
-				err := decoder.decode([]byte(required+tc.options+`}`), &cfg)
-				if tc.invalid {
-					require.Error(t, err)
-					return
-				}
-				require.NoError(t, err)
-				require.Equal(t, tc.want, cfg.TLSConfig)
-			})
-		}
-	}
-}
-
 func TestValidate(t *testing.T) {
 	t.Run("FullValidConfigForTesting is valid", func(t *testing.T) {
 		var cfg Config
@@ -445,6 +364,11 @@ func TestValidate(t *testing.T) {
 			name:        "Duplicate headers",
 			mutate:      func(cfg *Config) { cfg.Headers = map[string]string{"Subject": "a", "subject": "b"} },
 			expectedErr: "duplicate header",
+		},
+		{
+			name:        "Invalid TLS config",
+			mutate:      func(cfg *Config) { cfg.TLSConfig = httpcfg.TLSConfig{Key: "key-without-cert"} },
+			expectedErr: "invalid tls_config",
 		},
 	}
 

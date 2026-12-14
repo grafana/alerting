@@ -43,7 +43,7 @@ import (
 )
 
 func TestGetSecretKeysForContactPointType(t *testing.T) {
-	httpConfigSecrets := []string{"http_config.authorization.credentials", "http_config.basic_auth.password", "http_config.oauth2.client_secret"}
+	httpConfigSecrets := []string{"http_config.authorization.credentials", "http_config.basic_auth.password", "http_config.oauth2.client_secret", "http_config.tls_config.key", "http_config.oauth2.tls_config.key"}
 	testCases := []struct {
 		receiverType         schema.IntegrationType
 		version              schema.Version
@@ -93,7 +93,7 @@ func TestGetSecretKeysForContactPointType(t *testing.T) {
 		{receiverType: opsgenie.Type, version: schema.V0mimir1, expectedSecretFields: append([]string{"api_key"}, httpConfigSecrets...)},
 		{receiverType: teams.Type, version: schema.V0mimir1, expectedSecretFields: append([]string{"webhook_url"}, httpConfigSecrets...)},
 		{receiverType: teams.Type, version: schema.V0mimir2, expectedSecretFields: append([]string{"webhook_url"}, httpConfigSecrets...)},
-		{receiverType: email.Type, version: schema.V0mimir1, expectedSecretFields: []string{"auth_password", "auth_secret"}},
+		{receiverType: email.Type, version: schema.V0mimir1, expectedSecretFields: []string{"auth_password", "auth_secret", "tls_config.key"}},
 		{receiverType: slack.Type, version: schema.V0mimir1, expectedSecretFields: append([]string{"api_url"}, httpConfigSecrets...)},
 		{receiverType: webex.Type, version: schema.V0mimir1, expectedSecretFields: httpConfigSecrets},
 		{receiverType: wechat.Type, version: schema.V0mimir1, expectedSecretFields: append([]string{"api_secret"}, httpConfigSecrets...)},
@@ -303,6 +303,11 @@ func TestV0IntegrationsSecrets(t *testing.T) {
 			expectedSecretPaths := version.GetSecretFieldsPaths()
 			expectedSecrets := make([]string, 0, len(expectedSecretPaths))
 			for _, path := range expectedSecretPaths {
+				// Mimir fixtures exclude inline TLS keys, which Grafana supports.
+				switch path.String() {
+				case "tls_config.key", "http_config.tls_config.key", "http_config.oauth2.tls_config.key":
+					continue
+				}
 				expectedSecrets = append(expectedSecrets, path.String())
 			}
 			var secrets []string

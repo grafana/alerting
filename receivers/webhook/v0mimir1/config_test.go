@@ -18,14 +18,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-kit/log"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v2"
 
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
 	"github.com/grafana/alerting/receivers"
 	receiversTesting "github.com/grafana/alerting/receivers/testing"
-	"github.com/grafana/alerting/templates"
 )
 
 func TestWebhookURLIsPresent(t *testing.T) {
@@ -52,20 +50,6 @@ url: 'http://example.com'
 	if err != nil {
 		t.Fatalf("no error expected, returned:\n%v", err.Error())
 	}
-}
-
-func TestWebhookNotifierFromMinimalSettings(t *testing.T) {
-	// Stale secure TLS keys must not populate TLS or create an OAuth2 config.
-	decrypt := receiversTesting.DecryptForTesting(map[string][]byte{
-		"http_config.tls_config.key":        []byte("synthetic-tls-key"),
-		"http_config.oauth2.tls_config.key": []byte("synthetic-oauth-tls-key"),
-	})
-	tmpl, err := new(templates.Factory).GetTemplate(templates.MimirKind)
-	require.NoError(t, err)
-	n, err := Factory.NewNotifier([]byte(`{"url":"https://webhook.example.com/"}`), decrypt,
-		receivers.Metadata{}, receivers.NotifierOpts{Template: tmpl, Logger: log.NewNopLogger()})
-	require.NoError(t, err)
-	require.NotNil(t, n)
 }
 
 func TestWebhookPasswordIsObfuscated(t *testing.T) {

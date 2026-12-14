@@ -112,6 +112,9 @@ func fromCommonOAuth2(o *commoncfg.OAuth2) *OAuth2 {
 
 func ToCommonTLSConfig(c TLSConfig) commoncfg.TLSConfig {
 	return commoncfg.TLSConfig{
+		CA:                 c.CA,
+		Cert:               c.Cert,
+		Key:                c.Key,
 		ServerName:         c.ServerName,
 		InsecureSkipVerify: c.InsecureSkipVerify,
 		MinVersion:         c.MinVersion,
@@ -119,9 +122,11 @@ func ToCommonTLSConfig(c TLSConfig) commoncfg.TLSConfig {
 	}
 }
 
-// FromCommonTLSConfig omits unsupported TLS material so import round trips detect its loss.
 func FromCommonTLSConfig(c commoncfg.TLSConfig) TLSConfig {
 	return TLSConfig{
+		CA:                 c.CA,
+		Cert:               c.Cert,
+		Key:                c.Key,
 		ServerName:         c.ServerName,
 		InsecureSkipVerify: c.InsecureSkipVerify,
 		MinVersion:         c.MinVersion,

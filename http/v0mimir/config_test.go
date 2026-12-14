@@ -34,6 +34,48 @@ func mustParseURL(s string) commoncfg.URL {
 	return commoncfg.URL{URL: u}
 }
 
+func TestTLSConfigValidate(t *testing.T) {
+	tests := []struct {
+		name   string
+		cfg    TLSConfig
+		errMsg string
+	}{
+		{
+			name: "valid: empty",
+			cfg:  TLSConfig{},
+		},
+		{
+			name: "valid: ca inline only",
+			cfg:  TLSConfig{CA: "ca-content"},
+		},
+		{
+			name: "valid: cert and key inline",
+			cfg:  TLSConfig{Cert: "cert-content", Key: "key-content"},
+		},
+		{
+			name:   "invalid: cert without key",
+			cfg:    TLSConfig{Cert: "cert-content"},
+			errMsg: "key must be configured when a client certificate is configured",
+		},
+		{
+			name:   "invalid: key without cert",
+			cfg:    TLSConfig{Key: "key-content"},
+			errMsg: "cert must be configured when a client key is configured",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.cfg.validate()
+			if tc.errMsg == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, tc.errMsg)
+			}
+		})
+	}
+}
+
 func TestOAuth2Validate(t *testing.T) {
 	validBase := OAuth2{
 		ClientID: "client-id",
@@ -467,6 +509,44 @@ func TestHTTPClientConfigUnmarshalJSON(t *testing.T) {
 				if tc.check != nil {
 					tc.check(t, &cfg)
 				}
+			}
+		})
+	}
+}
+
+func TestTLSConfigUnmarshalYAML(t *testing.T) {
+	tests := []struct {
+		name   string
+		input  string
+		errMsg string
+	}{
+		{
+			name:  "valid: empty",
+			input: `{}`,
+		},
+		{
+			name:  "valid: ca inline",
+			input: `ca: ca-content`,
+		},
+		{
+			name:  "valid: cert and key inline",
+			input: "cert: cert-content\nkey: key-content",
+		},
+		{
+			name:   "invalid: cert without key",
+			input:  "cert: cert-content",
+			errMsg: "key must be configured when a client certificate is configured",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg TLSConfig
+			err := yaml.Unmarshal([]byte(tc.input), &cfg)
+			if tc.errMsg != "" {
+				require.EqualError(t, err, tc.errMsg)
+			} else {
+				require.NoError(t, err)
 			}
 		})
 	}
