@@ -14,10 +14,17 @@
 package v0mimir1
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"math/big"
 	"net/mail"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/go-kit/log"
 	"github.com/stretchr/testify/require"
@@ -325,6 +332,129 @@ func TestNewConfig(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, c.expectedConfig, actual)
+		})
+	}
+}
+
+func TestNewConfigTLSModes(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		port       string
+		requireTLS string
+		wantErr    string
+	}{
+		{name: "implicit TLS with require_tls omitted", port: "465", wantErr: "unable to use specified CA cert"},
+		{name: "implicit TLS with require_tls false", port: "465", requireTLS: `,"require_tls":false`, wantErr: "unable to use specified CA cert"},
+		{name: "implicit TLS with require_tls true", port: "465", requireTLS: `,"require_tls":true`, wantErr: "unable to use specified CA cert"},
+		{name: "required STARTTLS", port: "587", requireTLS: `,"require_tls":true`, wantErr: "unable to use specified CA cert"},
+		{name: "plain SMTP with require_tls omitted", port: "587"},
+		{name: "plain SMTP with require_tls null", port: "587", requireTLS: `,"require_tls":null`},
+		{name: "plain SMTP with require_tls false", port: "587", requireTLS: `,"require_tls":false`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := fmt.Sprintf(`{"to":"to@example.com","from":"from@example.com","smarthost":"smtp:%s","tls_config":{"ca":"invalid-ca"}%s}`, tc.port, tc.requireTLS)
+			cfg, err := NewConfig(json.RawMessage(settings), receiversTesting.DecryptForTesting(nil))
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, "invalid tls_config: "+tc.wantErr)
+				require.NotContains(t, err.Error(), "invalid-ca")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, httpcfg.TLSConfig{CA: "invalid-ca"}, cfg.TLSConfig)
+		})
+	}
+}
+
+func TestNewConfigTLSValue(t *testing.T) {
+	const settings = `{"to":"to@example.com","from":"from@example.com","smarthost":"smtp:587","require_tls":true`
+	for _, tc := range []struct {
+		name    string
+		tlsJSON string
+		wantErr string
+	}{
+		{name: "omitted"},
+		{name: "null", tlsJSON: `,"tls_config":null`},
+		{name: "empty object", tlsJSON: `,"tls_config":{}`},
+		{name: "scalar rejected by decoder", tlsJSON: `,"tls_config":"invalid"`, wantErr: "failed to unmarshal settings"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := NewConfig(json.RawMessage(settings+tc.tlsJSON+`}`), receiversTesting.DecryptForTesting(nil))
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, httpcfg.TLSConfig{}, cfg.TLSConfig)
+		})
+	}
+}
+
+func TestNewConfigTLSClientCertificate(t *testing.T) {
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	cert := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		NotBefore:             time.Unix(0, 0),
+		NotAfter:              time.Unix(1, 0),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	certDER, err := x509.CreateCertificate(rand.Reader, cert, cert, pub, key)
+	require.NoError(t, err)
+	certPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER}))
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+
+	settings, err := json.Marshal(Config{
+		To:        "to@example.com",
+		From:      "from@example.com",
+		Smarthost: receivers.HostPort{Host: "smtp", Port: "465"},
+		TLSConfig: httpcfg.TLSConfig{CA: certPEM, Cert: certPEM},
+	})
+	require.NoError(t, err)
+
+	t.Run("valid PEM after decrypt", func(t *testing.T) {
+		cfg, err := NewConfig(settings, receiversTesting.DecryptForTesting(map[string][]byte{"tls_config.key": keyPEM}))
+		require.NoError(t, err)
+		require.Equal(t, httpcfg.TLSConfig{CA: certPEM, Cert: certPEM, Key: commoncfg.Secret(keyPEM)}, cfg.TLSConfig)
+	})
+	t.Run("invalid decrypted key", func(t *testing.T) {
+		_, err := NewConfig(settings, receiversTesting.DecryptForTesting(map[string][]byte{"tls_config.key": []byte("invalid-private-key")}))
+		require.ErrorContains(t, err, "invalid tls_config: unable to use specified client cert")
+		require.NotContains(t, err.Error(), "invalid-private-key")
+	})
+}
+
+func TestValidateTLSVersions(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		active  bool
+		min     commoncfg.TLSVersion
+		max     commoncfg.TLSVersion
+		wantErr bool
+	}{
+		{name: "rejects inverted active bounds", active: true, min: commoncfg.TLSVersions["TLS13"], max: commoncfg.TLSVersions["TLS12"], wantErr: true},
+		{name: "accepts inverted unused bounds", min: commoncfg.TLSVersions["TLS13"], max: commoncfg.TLSVersions["TLS12"]},
+		{name: "accepts equal bounds", active: true, min: commoncfg.TLSVersions["TLS12"], max: commoncfg.TLSVersions["TLS12"]},
+		{name: "accepts minimum only", active: true, min: commoncfg.TLSVersions["TLS12"]},
+		{name: "accepts maximum only", active: true, max: commoncfg.TLSVersions["TLS12"]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Config{
+				To:         "to@example.com",
+				From:       "from@example.com",
+				Smarthost:  receivers.HostPort{Host: "smtp", Port: "587"},
+				RequireTLS: new(tc.active),
+				TLSConfig:  httpcfg.TLSConfig{MinVersion: tc.min, MaxVersion: tc.max},
+			}
+			err := cfg.Validate()
+			if tc.wantErr {
+				require.ErrorContains(t, err, "invalid tls_config: tls_config.max_version must be greater than or equal to tls_config.min_version")
+				return
+			}
+			require.NoError(t, err)
 		})
 	}
 }
