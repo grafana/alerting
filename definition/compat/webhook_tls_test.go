@@ -181,6 +181,28 @@ func TestWebhookHTTPAndOAuth2TLSInTypedLegacySettings(t *testing.T) {
 	}
 }
 
+func TestWebhookNotifierFromMinimalTypedLegacyReceiver(t *testing.T) {
+	const input = `
+name: webhook
+webhook_configs:
+- url: https://webhook.example.com/
+`
+	var local compat.Receiver
+	decoder := yamlv3.NewDecoder(strings.NewReader(input))
+	decoder.KnownFields(true)
+	require.NoError(t, decoder.Decode(&local))
+
+	settings := materializeWebhookSettings(t, local)
+	tmpl, err := new(templates.Factory).GetTemplate(templates.MimirKind)
+	require.NoError(t, err)
+	n, err := webhook.Factory.NewNotifier(settings, receiversTesting.DecryptForTesting(nil), receivers.Metadata{}, receivers.NotifierOpts{
+		Template: tmpl,
+		Logger:   log.NewNopLogger(),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, n)
+}
+
 func materializeWebhookSettings(t *testing.T, local compat.Receiver) json.RawMessage {
 	t.Helper()
 	require.NoError(t, local.Validate())
