@@ -47,7 +47,7 @@ func (f ForkedSender) SendWebhook(ctx context.Context, l log.Logger, cmd *receiv
 
 	resp, err := f.cli.clientForTLSConfig(cmd.TLSConfig).Do(request)
 	if err != nil {
-		return redactURL(err)
+		return RedactURL(err)
 	}
 	defer func() {
 		drainAndCloseResponseBody(resp.Body, f.cli.cfg.transport.withDefaults().MaxResponseDrainBytes, l)

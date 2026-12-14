@@ -19,6 +19,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/go-kit/log"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v2"
 
@@ -27,7 +28,18 @@ import (
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
 	"github.com/grafana/alerting/receivers"
 	receiversTesting "github.com/grafana/alerting/receivers/testing"
+	"github.com/grafana/alerting/templates"
 )
+
+func TestNewNotifierWithIPv6Smarthost(t *testing.T) {
+	settings := json.RawMessage(`{"to":"to@example.com","from":"from@example.com","smarthost":"[::1]:587"}`)
+	n, err := Factory.NewNotifier(settings, receiversTesting.DecryptForTesting(nil), receivers.Metadata{}, receivers.NotifierOpts{
+		Template: templates.ForTests(t),
+		Logger:   log.NewNopLogger(),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, n)
+}
 
 func TestEmailToIsPresent(t *testing.T) {
 	in := `

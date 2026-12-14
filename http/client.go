@@ -219,7 +219,7 @@ func (ns *Client) SendWebhook(ctx context.Context, l log.Logger, webhook *receiv
 
 	resp, err := client.Do(request)
 	if err != nil {
-		return redactURL(err)
+		return RedactURL(err)
 	}
 	defer func() {
 		drainAndCloseResponseBody(resp.Body, ns.cfg.transport.withDefaults().MaxResponseDrainBytes, l)
@@ -260,7 +260,9 @@ func drainAndCloseResponseBody(body io.ReadCloser, maxBytes int64, l log.Logger)
 	}
 }
 
-func redactURL(err error) error {
+// RedactURL removes the URL part from an error of *url.Error type.
+// It modifies and returns the first matching error, discarding outer wrappers.
+func RedactURL(err error) error {
 	var e *url.Error
 	if !errors.As(err, &e) {
 		return err

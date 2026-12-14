@@ -185,6 +185,13 @@ func TestUnmarshalHostPort(t *testing.T) {
 			jsonOut: `""`,
 		},
 		{
+			in:  `null`,
+			exp: HostPort{},
+			yamlOut: `""
+`,
+			jsonOut: `""`,
+		},
+		{
 			in:  `"localhost:25"`,
 			exp: HostPort{Host: "localhost", Port: "25"},
 			yamlOut: `localhost:25
@@ -199,6 +206,38 @@ func TestUnmarshalHostPort(t *testing.T) {
 			jsonOut: `":25"`,
 		},
 		{
+			in:  `"127.0.0.1:25"`,
+			exp: HostPort{Host: "127.0.0.1", Port: "25"},
+			yamlOut: `127.0.0.1:25
+`,
+			jsonOut: `"127.0.0.1:25"`,
+		},
+		{
+			in:  `"[::1]:25"`,
+			exp: HostPort{Host: "::1", Port: "25"},
+			yamlOut: `'[::1]:25'
+`,
+			jsonOut: `"[::1]:25"`,
+		},
+		{
+			in:  `"[fe80::1%eth0]:smtp"`,
+			exp: HostPort{Host: "fe80::1%eth0", Port: "smtp"},
+			yamlOut: `'[fe80::1%eth0]:smtp'
+`,
+			jsonOut: `"[fe80::1%eth0]:smtp"`,
+		},
+		{
+			in:  `"[not:an-ip]:25"`,
+			exp: HostPort{Host: "not:an-ip", Port: "25"},
+			yamlOut: `not:an-ip:25
+`,
+			jsonOut: `"not:an-ip:25"`,
+		},
+		{
+			in:  `"::1:25"`,
+			err: true,
+		},
+		{
 			in:  `"localhost"`,
 			err: true,
 		},
@@ -206,14 +245,22 @@ func TestUnmarshalHostPort(t *testing.T) {
 			in:  `"localhost:"`,
 			err: true,
 		},
+		{
+			in:  `{}`,
+			err: true,
+		},
 	} {
 		t.Run(tc.in, func(t *testing.T) {
-			hp := HostPort{}
+			var fromJSON, hp HostPort
+			jsonErr := json.Unmarshal([]byte(tc.in), &fromJSON)
 			err := yaml.Unmarshal([]byte(tc.in), &hp)
 			if tc.err {
+				require.Error(t, jsonErr)
 				require.Error(t, err)
 				return
 			}
+			require.NoError(t, jsonErr)
+			require.Equal(t, tc.exp, fromJSON)
 			require.NoError(t, err)
 			require.Equal(t, tc.exp, hp)
 
