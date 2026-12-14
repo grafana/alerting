@@ -19,6 +19,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/mail"
@@ -341,12 +342,12 @@ func TestNewConfigTLSModes(t *testing.T) {
 		name       string
 		port       string
 		requireTLS string
-		wantErr    string
+		wantErr    bool
 	}{
-		{name: "implicit TLS with require_tls omitted", port: "465", wantErr: "unable to use specified CA cert"},
-		{name: "implicit TLS with require_tls false", port: "465", requireTLS: `,"require_tls":false`, wantErr: "unable to use specified CA cert"},
-		{name: "implicit TLS with require_tls true", port: "465", requireTLS: `,"require_tls":true`, wantErr: "unable to use specified CA cert"},
-		{name: "required STARTTLS", port: "587", requireTLS: `,"require_tls":true`, wantErr: "unable to use specified CA cert"},
+		{name: "implicit TLS with require_tls omitted", port: "465", wantErr: true},
+		{name: "implicit TLS with require_tls false", port: "465", requireTLS: `,"require_tls":false`, wantErr: true},
+		{name: "implicit TLS with require_tls true", port: "465", requireTLS: `,"require_tls":true`, wantErr: true},
+		{name: "required STARTTLS", port: "587", requireTLS: `,"require_tls":true`, wantErr: true},
 		{name: "plain SMTP with require_tls omitted", port: "587"},
 		{name: "plain SMTP with require_tls null", port: "587", requireTLS: `,"require_tls":null`},
 		{name: "plain SMTP with require_tls false", port: "587", requireTLS: `,"require_tls":false`},
@@ -354,9 +355,8 @@ func TestNewConfigTLSModes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			settings := fmt.Sprintf(`{"to":"to@example.com","from":"from@example.com","smarthost":"smtp:%s","tls_config":{"ca":"invalid-ca"}%s}`, tc.port, tc.requireTLS)
 			cfg, err := NewConfig(json.RawMessage(settings), receiversTesting.DecryptForTesting(nil))
-			if tc.wantErr != "" {
-				require.ErrorContains(t, err, "invalid tls_config: "+tc.wantErr)
-				require.NotContains(t, err.Error(), "invalid-ca")
+			if tc.wantErr {
+				require.EqualError(t, err, "invalid tls_config: check TLS certificates, private key, and version bounds")
 				return
 			}
 			require.NoError(t, err)
@@ -422,8 +422,8 @@ func TestNewConfigTLSClientCertificate(t *testing.T) {
 	})
 	t.Run("invalid decrypted key", func(t *testing.T) {
 		_, err := NewConfig(settings, receiversTesting.DecryptForTesting(map[string][]byte{"tls_config.key": []byte("invalid-private-key")}))
-		require.ErrorContains(t, err, "invalid tls_config: unable to use specified client cert")
-		require.NotContains(t, err.Error(), "invalid-private-key")
+		require.EqualError(t, err, "invalid tls_config: check TLS certificates, private key, and version bounds")
+		require.Nil(t, errors.Unwrap(err))
 	})
 }
 
@@ -451,7 +451,7 @@ func TestValidateTLSVersions(t *testing.T) {
 			}
 			err := cfg.Validate()
 			if tc.wantErr {
-				require.ErrorContains(t, err, "invalid tls_config: tls_config.max_version must be greater than or equal to tls_config.min_version")
+				require.EqualError(t, err, "invalid tls_config: check TLS certificates, private key, and version bounds")
 				return
 			}
 			require.NoError(t, err)

@@ -112,7 +112,8 @@ func (c *Config) Validate() error {
 	if c.Smarthost.Port == "465" || (c.RequireTLS != nil && *c.RequireTLS) {
 		tlsConfig := httpcfg.ToCommonTLSConfig(c.TLSConfig)
 		if _, err := commoncfg.NewTLSConfig(&tlsConfig); err != nil {
-			return fmt.Errorf("invalid tls_config: %w", err)
+			// Parser diagnostics can include text from decrypted settings.
+			return errors.New("invalid tls_config: check TLS certificates, private key, and version bounds")
 		}
 	}
 	return nil
