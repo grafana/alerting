@@ -14,6 +14,7 @@
 package v0mimir1
 
 import (
+	"bytes"
 	"crypto/tls"
 	"encoding/json"
 	"net/mail"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/go-kit/log"
 	"github.com/stretchr/testify/require"
+	yamlv3 "go.yaml.in/yaml/v3"
 	"gopkg.in/yaml.v2"
 
 	"github.com/grafana/alerting/receivers"
@@ -351,6 +353,59 @@ func TestNewConfig_TLSOptions(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.want, cfg.TLSConfig)
 		})
+	}
+}
+
+func TestTypedConfig_TLSOptions(t *testing.T) {
+	decoders := []struct {
+		name   string
+		decode func([]byte, any) error
+	}{
+		{"JSON", json.Unmarshal},
+		{"lenient YAML v2", yaml.Unmarshal},
+		{"strict YAML v2", yaml.UnmarshalStrict},
+		{"lenient YAML v3", yamlv3.Unmarshal},
+		{"strict YAML v3", func(input []byte, out any) error {
+			decoder := yamlv3.NewDecoder(bytes.NewReader(input))
+			decoder.KnownFields(true)
+			return decoder.Decode(out)
+		}},
+	}
+	// Use syntax that both JSON and YAML accept so each decoder gets the same input.
+	const required = `{"to":"to@example.com"`
+	for _, tc := range []struct {
+		name    string
+		options string
+		want    TLSConfig
+		invalid bool
+	}{
+		{name: "omitted"},
+		{name: "null", options: `,"tls_config":null`},
+		{name: "empty object", options: `,"tls_config":{}`},
+		{name: "scalar", options: `,"tls_config":"invalid"`, invalid: true},
+		{
+			name:    "supported object",
+			options: `,"tls_config":{"server_name":"smtp.example.com","insecure_skip_verify":true,"min_version":"TLS12","max_version":"TLS13"}`,
+			want: TLSConfig{
+				ServerName:         "smtp.example.com",
+				InsecureSkipVerify: true,
+				MinVersion:         tls.VersionTLS12,
+				MaxVersion:         tls.VersionTLS13,
+			},
+		},
+	} {
+		for _, decoder := range decoders {
+			t.Run(decoder.name+"/"+tc.name, func(t *testing.T) {
+				var cfg Config
+				err := decoder.decode([]byte(required+tc.options+`}`), &cfg)
+				if tc.invalid {
+					require.Error(t, err)
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, tc.want, cfg.TLSConfig)
+			})
+		}
 	}
 }
 
