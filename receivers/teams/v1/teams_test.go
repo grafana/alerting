@@ -140,6 +140,64 @@ func TestNotify(t *testing.T) {
 		},
 		expMsgError: nil,
 	}, {
+		name: "Alerts from the same rule link to the rule page",
+		settings: Config{
+			URL:          "http://localhost",
+			Message:      "{{ len .Alerts.Firing }} alerts are firing, {{ len .Alerts.Resolved }} are resolved",
+			Title:        "{{ .CommonLabels.alertname }}",
+			SectionTitle: "Details",
+		},
+		alerts: []*types.Alert{
+			{
+				Alert: model.Alert{
+					Labels:       model.LabelSet{"alertname": "alert1", "lbl1": "val1"},
+					Annotations:  model.LabelSet{"ann1": "annv1"},
+					GeneratorURL: "http://localhost/alerting/grafana/rule-uid/view",
+				},
+			}, {
+				Alert: model.Alert{
+					Labels:       model.LabelSet{"alertname": "alert1", "lbl1": "val2"},
+					Annotations:  model.LabelSet{"ann1": "annv2"},
+					GeneratorURL: "http://localhost/alerting/grafana/rule-uid/view",
+				},
+			},
+		},
+		expMsg: map[string]interface{}{
+			"attachments": []map[string]interface{}{{
+				"content": map[string]interface{}{
+					"$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+					"body": []map[string]interface{}{{
+						"color":  "attention",
+						"size":   "large",
+						"text":   "alert1",
+						"type":   "TextBlock",
+						"weight": "bolder",
+						"wrap":   true,
+					}, {
+						"text": "2 alerts are firing, 0 are resolved",
+						"type": "TextBlock",
+						"wrap": true,
+					}, {
+						"actions": []map[string]interface{}{{
+							"title": "View URL",
+							"type":  "Action.OpenUrl",
+							"url":   "http://localhost/alerting/grafana/rule-uid/view",
+						}},
+						"type": "ActionSet",
+					}},
+					"type":    "AdaptiveCard",
+					"version": "1.4",
+					"msTeams": map[string]interface{}{
+						"width": "Full",
+					},
+				},
+				"contentType": "application/vnd.microsoft.card.adaptive",
+			}},
+			"summary": "alert1",
+			"type":    "message",
+		},
+		expMsgError: nil,
+	}, {
 		name: "Missing field in template",
 		settings: Config{
 			URL:          "http://localhost",

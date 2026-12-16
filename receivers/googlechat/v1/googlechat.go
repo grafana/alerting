@@ -68,7 +68,7 @@ func (gcn *Notifier) Notify(ctx context.Context, as ...*types.Alert) (bool, erro
 	}
 
 	if !gcn.settings.HideOpenButton {
-		ruleURL := receivers.JoinURLPath(gcn.tmpl.ExternalURL.String(), "/alerting/list", l)
+		ruleURL := receivers.RuleURL(gcn.tmpl.ExternalURL.String(), data.Alerts, l)
 		if gcn.isURLAbsolute(ruleURL, l) {
 			// Add a button widget (link to Grafana).
 			widgets = append(widgets, buttonWidget{
