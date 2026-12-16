@@ -26,6 +26,32 @@ import (
 	"github.com/grafana/alerting/templates"
 )
 
+func TestEmailImplicitTLS(t *testing.T) {
+	for _, tc := range []struct {
+		name, port string
+		mode       ImplicitTLSMode
+		want       bool
+	}{
+		{name: "465 empty", port: "465", want: true},
+		{name: "465 auto", port: "465", mode: "auto", want: true},
+		{name: "465 on", port: "465", mode: "on", want: true},
+		{name: "465 off", port: "465", mode: "off"},
+		{name: "587 empty", port: "587"},
+		{name: "587 auto", port: "587", mode: "auto"},
+		{name: "587 on", port: "587", mode: "on", want: true},
+		{name: "587 off", port: "587", mode: "off"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Config{
+				Smarthost:        receivers.HostPort{Host: "localhost", Port: tc.port},
+				ForceImplicitTLS: tc.mode,
+			}
+			n := New(&cfg, templates.ForTests(t).Template, log.NewNopLogger())
+			require.Equal(t, tc.want, n.useImplicitTLS())
+		})
+	}
+}
+
 func TestEmailAuthErrorsAndFallback(t *testing.T) {
 	e := &Email{conf: &Config{}, logger: log.NewNopLogger()}
 	auth, err := e.auth("CRAM-MD5")
@@ -179,7 +205,10 @@ func TestEmailNotifySMTP(t *testing.T) {
 func TestEmailNotifyOptionalTLS(t *testing.T) {
 	certSource := httptest.NewTLSServer(nil)
 	t.Cleanup(certSource.Close)
-	for _, transport := range []struct{ mode, implicitTLS string }{{"implicit", "on"}, {"starttls", "off"}} {
+	for _, transport := range []struct {
+		mode        string
+		implicitTLS ImplicitTLSMode
+	}{{"implicit", "on"}, {"starttls", "off"}} {
 		for _, tc := range []struct {
 			name string
 			tls  *httpcfg.TLSConfig

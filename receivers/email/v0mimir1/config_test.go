@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"net/mail"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/go-kit/log"
@@ -117,41 +118,34 @@ func TestTLSOptionalDecoders(t *testing.T) {
 }
 
 func TestForceImplicitTLSSettings(t *testing.T) {
-	const required = `"to":"to@example.com","from":"from@example.com","smarthost":"localhost:%s"`
+	const required = `"to":"to@example.com","from":"from@example.com","smarthost":"localhost:465"`
 	for _, tc := range []struct {
 		name, input, stored string
-		want465, want587    bool
 	}{
-		{name: "omitted", want465: true},
-		{name: "null", input: `null`, want465: true},
-		{name: "empty", input: `""`, want465: true},
-		{name: "auto", input: `"auto"`, stored: `"auto"`, want465: true},
-		{name: "on", input: `"on"`, stored: `"on"`, want465: true, want587: true},
+		{name: "omitted"},
+		{name: "null", input: `null`},
+		{name: "empty", input: `""`},
+		{name: "auto", input: `"auto"`, stored: `"auto"`},
+		{name: "on", input: `"on"`, stored: `"on"`},
 		{name: "off", input: `"off"`, stored: `"off"`},
 	} {
-		for _, transport := range []struct {
-			port string
-			want bool
-		}{{"465", tc.want465}, {"587", tc.want587}} {
-			t.Run(tc.name+"/"+transport.port, func(t *testing.T) {
-				input := fmt.Sprintf(required, transport.port)
-				if tc.input != "" {
-					input += `,"force_implicit_tls":` + tc.input
-				}
-				decrypt := receiversTesting.DecryptForTesting(nil)
-				cfg, err := NewConfig(json.RawMessage("{"+input+"}"), decrypt)
-				require.NoError(t, err)
-				encoded, err := receivers.PlainSecretsJSON.Marshal(cfg)
-				require.NoError(t, err)
-				var stored map[string]json.RawMessage
-				require.NoError(t, json.Unmarshal(encoded, &stored))
-				require.Equal(t, tc.stored, string(stored["force_implicit_tls"]))
-				reloaded, err := NewConfig(encoded, decrypt)
-				require.NoError(t, err)
-				n := New(&reloaded, templates.ForTests(t).Template, log.NewNopLogger())
-				require.Equal(t, transport.want, n.useImplicitTLS())
-			})
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			input := required
+			if tc.input != "" {
+				input += `,"force_implicit_tls":` + tc.input
+			}
+			decrypt := receiversTesting.DecryptForTesting(nil)
+			cfg, err := NewConfig(json.RawMessage("{"+input+"}"), decrypt)
+			require.NoError(t, err)
+			encoded, err := receivers.PlainSecretsJSON.Marshal(cfg)
+			require.NoError(t, err)
+			var stored map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(encoded, &stored))
+			require.Equal(t, tc.stored, string(stored["force_implicit_tls"]))
+			reloaded, err := NewConfig(encoded, decrypt)
+			require.NoError(t, err)
+			require.Equal(t, cfg, reloaded)
+		})
 	}
 }
 
@@ -196,13 +190,52 @@ func TestForceImplicitTLSDecoderValidation(t *testing.T) {
 				}
 				var cfg Config
 				require.NoError(t, decoder.decode([]byte("{"+input+"}"), &cfg), "input %s", tc.input)
-				require.Equal(t, tc.want, cfg.ForceImplicitTLS, "input %s", tc.input)
+				require.Equal(t, tc.want, string(cfg.ForceImplicitTLS), "input %s", tc.input)
 			}
-			for _, input := range []string{`true`, `false`, `1`, `{}`, `[]`, `"true"`, `"false"`, `"AUTO"`, `" on "`, `"other"`} {
+			for _, input := range []string{`true`, `false`, `1`, `{}`, `[]`, `"true"`, `"false"`, `"AUTO"`, `" on "`, `"other"`, `"启用"`, `"` + strings.Repeat("on", 64) + `"`} {
 				var cfg Config
 				err := decoder.decode([]byte("{"+required+`,"force_implicit_tls":`+input+"}"), &cfg)
 				require.Error(t, err, "input %s", input)
 			}
+		})
+	}
+}
+
+func TestForceImplicitTLSJSONOrder(t *testing.T) {
+	const required = `"to":"to@example.com","from":"from@example.com","smarthost":"localhost:465"`
+	for _, tc := range []struct {
+		values string
+		want   string
+		bad    bool
+	}{
+		{values: `"on","force_implicit_tls":"off"`, want: "off"},
+		{values: `"off","force_implicit_tls":"on"`, want: "on"},
+		{values: `"on","force_implicit_tls":null`},
+		{values: `null,"force_implicit_tls":"on"`, want: "on"},
+		{values: `"other"`, bad: true},
+		{values: `"other","force_implicit_tls":"off"`, bad: true},
+		{values: `"off","force_implicit_tls":"other"`, bad: true},
+		{values: `true,"force_implicit_tls":"off"`, bad: true},
+	} {
+		t.Run(tc.values, func(t *testing.T) {
+			input := json.RawMessage("{" + required + `,"force_implicit_tls":` + tc.values + "}")
+			var calls int
+			loaded, loadErr := NewConfig(input, func(string, string) (string, bool) {
+				calls++
+				return "", false
+			})
+			var direct Config
+			decodeErr := json.Unmarshal(input, &direct)
+			if tc.bad {
+				require.ErrorContains(t, loadErr, "force_implicit_tls")
+				require.ErrorContains(t, decodeErr, "force_implicit_tls")
+				require.Zero(t, calls)
+				return
+			}
+			require.NoError(t, loadErr)
+			require.NoError(t, decodeErr)
+			require.Equal(t, tc.want, string(loaded.ForceImplicitTLS))
+			require.Equal(t, tc.want, string(direct.ForceImplicitTLS))
 		})
 	}
 }

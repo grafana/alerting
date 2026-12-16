@@ -403,13 +403,10 @@ func (n *Email) Notify(ctx context.Context, as ...*types.Alert) (bool, error) {
 }
 
 func (n *Email) useImplicitTLS() bool {
-	switch n.conf.ForceImplicitTLS {
-	case ImplicitTLSOn:
+	if n.conf.ForceImplicitTLS == ImplicitTLSOn {
 		return true
-	case ImplicitTLSOff:
-		return false
 	}
-	return n.conf.Smarthost.Port == "465"
+	return n.conf.ForceImplicitTLS != ImplicitTLSOff && n.conf.Smarthost.Port == "465"
 }
 
 // deliveryError reports the final DATA result without displaying the relay reply.

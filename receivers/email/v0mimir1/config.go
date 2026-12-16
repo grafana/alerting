@@ -33,11 +33,40 @@ const (
 	Version = schema.V0mimir1
 )
 
+// ImplicitTLSMode selects how the notifier uses implicit TLS.
+type ImplicitTLSMode string
+
 const (
-	ImplicitTLSAuto = "auto"
-	ImplicitTLSOn   = "on"
-	ImplicitTLSOff  = "off"
+	ImplicitTLSAuto ImplicitTLSMode = "auto"
+	ImplicitTLSOn   ImplicitTLSMode = "on"
+	ImplicitTLSOff  ImplicitTLSMode = "off"
 )
+
+// UnmarshalJSON validates each value before it can replace an earlier value.
+func (m *ImplicitTLSMode) UnmarshalJSON(data []byte) error {
+	var value *string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return fmt.Errorf("force_implicit_tls: %w", err)
+	}
+	var mode ImplicitTLSMode
+	if value != nil {
+		mode = ImplicitTLSMode(*value)
+	}
+	if err := mode.validate(); err != nil {
+		return err
+	}
+	*m = mode
+	return nil
+}
+
+func (m ImplicitTLSMode) validate() error {
+	switch m {
+	case "", ImplicitTLSAuto, ImplicitTLSOn, ImplicitTLSOff:
+		return nil
+	default:
+		return errors.New("force_implicit_tls must be 'auto', 'on', or 'off'")
+	}
+}
 
 // DefaultEmailSubject defines the default Subject header of an Email.
 var DefaultEmailSubject = `{{ template "email.default.subject" . }}`
@@ -71,7 +100,7 @@ type Config struct {
 	TLSConfig    *httpcfg.TLSConfig `yaml:"tls_config,omitempty" json:"tls_config,omitempty"`
 	// ForceImplicitTLS selects implicit TLS: on, off, or auto (also the empty value).
 	// Auto uses implicit TLS only on port 465.
-	ForceImplicitTLS string           `yaml:"force_implicit_tls,omitempty" json:"force_implicit_tls,omitempty"`
+	ForceImplicitTLS ImplicitTLSMode  `yaml:"force_implicit_tls,omitempty" json:"force_implicit_tls,omitempty"`
 	Threading        *ThreadingConfig `yaml:"threading,omitempty" json:"threading,omitempty"`
 }
 
@@ -137,10 +166,8 @@ func (c *Config) validate() error {
 	if c.To == "" {
 		return errors.New("missing to address in email config")
 	}
-	switch c.ForceImplicitTLS {
-	case "", ImplicitTLSAuto, ImplicitTLSOn, ImplicitTLSOff:
-	default:
-		return errors.New("force_implicit_tls must be 'auto', 'on', or 'off'")
+	if err := c.ForceImplicitTLS.validate(); err != nil {
+		return err
 	}
 	// Header names are case-insensitive, check for collisions.
 	normalizedHeaders := map[string]string{}
@@ -263,9 +290,9 @@ var Schema = schema.NewIntegrationSchemaVersion(schema.IntegrationSchemaVersion{
 			Element:      schema.ElementTypeSelect,
 			PropertyName: "force_implicit_tls",
 			SelectOptions: []schema.SelectOption{
-				{Value: ImplicitTLSAuto, Label: "Auto"},
-				{Value: ImplicitTLSOn, Label: "On"},
-				{Value: ImplicitTLSOff, Label: "Off"},
+				{Value: string(ImplicitTLSAuto), Label: "Auto"},
+				{Value: string(ImplicitTLSOn), Label: "On"},
+				{Value: string(ImplicitTLSOff), Label: "Off"},
 			},
 		},
 		{

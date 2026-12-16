@@ -479,6 +479,8 @@ func DefinitionReceiverToUpstreamReceiver(r Receiver) config.Receiver {
 			forceImplicitTLS = new(true)
 		case email_v0mimir1.ImplicitTLSOff:
 			forceImplicitTLS = new(false)
+		case "", email_v0mimir1.ImplicitTLSAuto:
+			// Keep nil for port-based inference.
 		}
 		upstream.EmailConfigs = append(upstream.EmailConfigs, &config.EmailConfig{
 			NotifierConfig:   amcommoncfg.NotifierConfig(c.NotifierConfig),
