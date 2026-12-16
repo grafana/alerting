@@ -329,6 +329,48 @@ func TestNewConfig(t *testing.T) {
 	}
 }
 
+func TestNewConfigLiteralAddresses(t *testing.T) {
+	const to = "to@example.com"
+	const from = "from@example.com"
+	const templateTo = `{{ .CommonLabels.recipient }}`
+	const templateFrom = `{{ .CommonLabels.sender }}`
+
+	for _, tc := range []struct {
+		name     string
+		to, from any
+		wantErr  string
+	}{
+		{name: "malformed recipient", to: "not-an-address", from: from, wantErr: "invalid to address list in email config"},
+		{name: "no recipients in group", to: "Undisclosed recipients:;", from: from, wantErr: "missing to address in email config"},
+		{name: "empty recipient", to: "", from: from, wantErr: "missing to address in email config"},
+		{name: "null recipient", to: nil, from: from, wantErr: "missing to address in email config"},
+		{name: "malformed sender", to: to, from: "not-an-address", wantErr: "invalid from address list in email config"},
+		{name: "no senders in group", to: to, from: "Undisclosed senders:;", wantErr: "expected exactly one from address in email config"},
+		{name: "multiple senders", to: to, from: "from@example.com, other@example.com", wantErr: "expected exactly one from address in email config"},
+		{name: "empty sender", to: to, from: "", wantErr: "missing from address in email config"},
+		{name: "null sender", to: to, from: nil, wantErr: "missing from address in email config"},
+		{name: "existing address list syntax", to: `"Last, First" <to@example.com>, , other@example.com`, from: "Sender: from@example.com;"},
+		{name: "padded addresses are unchanged", to: "  to@example.com  ", from: "  from@example.com  "},
+		{name: "multibyte display names are unchanged", to: `"Zoë" <to@example.com>`, from: `"李" <from@example.com>`},
+		{name: "templates defer validation", to: templateTo, from: templateFrom},
+		{name: "sender template does not exempt literal recipient", to: "not-an-address", from: templateFrom, wantErr: "invalid to address list in email config"},
+		{name: "recipient template does not exempt literal sender", to: templateTo, from: "not-an-address", wantErr: "invalid from address list in email config"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings, err := json.Marshal(map[string]any{"to": tc.to, "from": tc.from, "smarthost": "smtp:587"})
+			require.NoError(t, err)
+			cfg, err := NewConfig(settings, receiversTesting.DecryptForTesting(nil))
+			if tc.wantErr != "" {
+				require.EqualError(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.to, cfg.To)
+			require.Equal(t, tc.from, cfg.From)
+		})
+	}
+}
+
 func TestValidate(t *testing.T) {
 	t.Run("FullValidConfigForTesting is valid", func(t *testing.T) {
 		var cfg Config
