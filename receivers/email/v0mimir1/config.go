@@ -108,6 +108,14 @@ func (c *Config) Validate() error {
 	if err := c.TLSConfig.Validate(); err != nil {
 		return fmt.Errorf("invalid tls_config: %w", err)
 	}
+	// Notify uses TLS for implicit TLS on port 465 or when STARTTLS is required.
+	if c.Smarthost.Port == "465" || (c.RequireTLS != nil && *c.RequireTLS) {
+		tlsConfig := httpcfg.ToCommonTLSConfig(c.TLSConfig)
+		if _, err := commoncfg.NewTLSConfig(&tlsConfig); err != nil {
+			// Parser diagnostics can include text from decrypted settings.
+			return errors.New("invalid tls_config: check TLS certificates, private key, and version bounds")
+		}
+	}
 	return nil
 }
 
