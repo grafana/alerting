@@ -117,43 +117,101 @@ func TestTLSOptionalDecoders(t *testing.T) {
 }
 
 func TestForceImplicitTLSSettings(t *testing.T) {
-	const required = `"to":"to@example.com","from":"from@example.com","smarthost":"localhost:465"`
+	const required = `"to":"to@example.com","from":"from@example.com","smarthost":"localhost:%s"`
 	for _, tc := range []struct {
-		name  string
-		input string
-		want  *bool
+		name, input, stored string
+		want465, want587    bool
 	}{
-		{name: "omitted"},
-		{name: "null", input: `,"force_implicit_tls":null`},
-		{name: "enabled", input: `,"force_implicit_tls":true`, want: new(true)},
-		{name: "disabled", input: `,"force_implicit_tls":false`, want: new(false)},
+		{name: "omitted", want465: true},
+		{name: "null", input: `null`, want465: true},
+		{name: "empty", input: `""`, want465: true},
+		{name: "auto", input: `"auto"`, stored: `"auto"`, want465: true},
+		{name: "on", input: `"on"`, stored: `"on"`, want465: true, want587: true},
+		{name: "off", input: `"off"`, stored: `"off"`},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := NewConfig(json.RawMessage("{"+required+tc.input+"}"), receiversTesting.DecryptForTesting(nil))
-			require.NoError(t, err)
-			require.Equal(t, tc.want, cfg.ForceImplicitTLS)
-			encoded, err := receivers.PlainSecretsJSON.Marshal(cfg)
-			require.NoError(t, err)
-			var stored map[string]json.RawMessage
-			require.NoError(t, json.Unmarshal(encoded, &stored))
-			if tc.want == nil {
-				require.NotContains(t, stored, "force_implicit_tls")
-			} else {
-				require.Equal(t, json.RawMessage(fmt.Sprint(*tc.want)), stored["force_implicit_tls"])
+		for _, transport := range []struct {
+			port string
+			want bool
+		}{{"465", tc.want465}, {"587", tc.want587}} {
+			t.Run(tc.name+"/"+transport.port, func(t *testing.T) {
+				input := fmt.Sprintf(required, transport.port)
+				if tc.input != "" {
+					input += `,"force_implicit_tls":` + tc.input
+				}
+				decrypt := receiversTesting.DecryptForTesting(nil)
+				cfg, err := NewConfig(json.RawMessage("{"+input+"}"), decrypt)
+				require.NoError(t, err)
+				encoded, err := receivers.PlainSecretsJSON.Marshal(cfg)
+				require.NoError(t, err)
+				var stored map[string]json.RawMessage
+				require.NoError(t, json.Unmarshal(encoded, &stored))
+				require.Equal(t, tc.stored, string(stored["force_implicit_tls"]))
+				reloaded, err := NewConfig(encoded, decrypt)
+				require.NoError(t, err)
+				n := New(&reloaded, templates.ForTests(t).Template, log.NewNopLogger())
+				require.Equal(t, transport.want, n.useImplicitTLS())
+			})
+		}
+	}
+}
+
+func TestForceImplicitTLSDecoderValidation(t *testing.T) {
+	const required = `"to":"to@example.com","from":"from@example.com","smarthost":"localhost:465"`
+	for _, decoder := range []struct {
+		name   string
+		decode func([]byte, *Config) error
+	}{
+		{name: "settings JSON", decode: func(input []byte, cfg *Config) error {
+			var err error
+			*cfg, err = NewConfig(input, receiversTesting.DecryptForTesting(nil))
+			return err
+		}},
+		{name: "legacy JSON and validation", decode: func(input []byte, cfg *Config) error {
+			if err := json.Unmarshal(input, cfg); err != nil {
+				return err
 			}
-			reloaded, err := NewConfig(encoded, receiversTesting.DecryptForTesting(nil))
-			require.NoError(t, err)
-			require.Equal(t, cfg, reloaded)
+			return cfg.Validate()
+		}},
+		{name: "legacy YAML v2", decode: func(input []byte, cfg *Config) error {
+			return yaml.UnmarshalStrict(input, cfg)
+		}},
+		{name: "legacy YAML v3", decode: func(input []byte, cfg *Config) error {
+			return yamlv3.Unmarshal(input, cfg)
+		}},
+	} {
+		t.Run(decoder.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				input, want string
+			}{
+				{},
+				{input: `null`},
+				{input: `""`},
+				{input: `"auto"`, want: "auto"},
+				{input: `"on"`, want: "on"},
+				{input: `"off"`, want: "off"},
+			} {
+				input := required
+				if tc.input != "" {
+					input += `,"force_implicit_tls":` + tc.input
+				}
+				var cfg Config
+				require.NoError(t, decoder.decode([]byte("{"+input+"}"), &cfg), "input %s", tc.input)
+				require.Equal(t, tc.want, cfg.ForceImplicitTLS, "input %s", tc.input)
+			}
+			for _, input := range []string{`true`, `false`, `1`, `{}`, `[]`, `"true"`, `"false"`, `"AUTO"`, `" on "`, `"other"`} {
+				var cfg Config
+				err := decoder.decode([]byte("{"+required+`,"force_implicit_tls":`+input+"}"), &cfg)
+				require.Error(t, err, "input %s", input)
+			}
 		})
 	}
 }
 
-func TestNewConfigInvalidTLSAndThreading(t *testing.T) {
+func TestNewConfigInvalidThreading(t *testing.T) {
 	const required = `"to":"to@example.com","from":"from@example.com","smarthost":"localhost:465"`
 	for _, tc := range []struct {
 		name, extra, wantError string
 	}{
-		{name: "string TLS override", extra: `,"force_implicit_tls":"true"`, wantError: "cannot unmarshal string"},
 		{name: "padded threading date", extra: `,"threading":{"enabled":true,"thread_by_date":" daily "}`, wantError: "threading.thread_by_date must be either 'none' or 'daily'"},
 		{name: "unsupported threading date", extra: `,"threading":{"enabled":true,"thread_by_date":"weekly"}`, wantError: "threading.thread_by_date must be either 'none' or 'daily'"},
 		{name: "overlong threading date", extra: `,"threading":{"enabled":true,"thread_by_date":"daily-daily-daily-daily"}`, wantError: "threading.thread_by_date must be either 'none' or 'daily'"},

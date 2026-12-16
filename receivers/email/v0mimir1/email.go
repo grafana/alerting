@@ -403,8 +403,11 @@ func (n *Email) Notify(ctx context.Context, as ...*types.Alert) (bool, error) {
 }
 
 func (n *Email) useImplicitTLS() bool {
-	if n.conf.ForceImplicitTLS != nil {
-		return *n.conf.ForceImplicitTLS
+	switch n.conf.ForceImplicitTLS {
+	case ImplicitTLSOn:
+		return true
+	case ImplicitTLSOff:
+		return false
 	}
 	return n.conf.Smarthost.Port == "465"
 }

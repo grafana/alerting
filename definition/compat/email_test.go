@@ -133,13 +133,17 @@ receivers:
         smarthost: localhost:587
 `
 	for _, tc := range []struct {
-		name       string
-		global     string
-		receiver   string
-		difference string
-		threading  string
+		name        string
+		global      string
+		receiver    string
+		difference  string
+		threading   string
+		implicitTLS string
 	}{
 		{name: "minimal"},
+		{name: "null implicit TLS uses auto without a global", receiver: "        force_implicit_tls: null\n"},
+		{name: "null implicit TLS inherits global off", global: "  smtp_force_implicit_tls: false\n", receiver: "        force_implicit_tls: null\n", implicitTLS: "off"},
+		{name: "receiver enables implicit TLS over global off", global: "  smtp_force_implicit_tls: false\n", receiver: "        force_implicit_tls: true\n", implicitTLS: "on"},
 		{name: "empty threading", receiver: "        threading: {}\n"},
 		{name: "null threading", receiver: "        threading: null\n"},
 		{name: "explicit false threading", receiver: "        threading: {enabled: false}\n"},
@@ -149,8 +153,8 @@ receivers:
 		{name: "nil receiver and effective TLS", global: "  smtp_tls_config: null\n", receiver: "        tls_config: null\n"},
 		{name: "explicit empty receiver and nil global", global: "  smtp_tls_config: null\n", receiver: "        tls_config: {}\n"},
 		{name: "explicit empty receiver overrides global", global: "  smtp_tls_config: {server_name: smtp.example.com}\n", receiver: "        tls_config: {}\n"},
-		{name: "receiver inherits populated global", global: "  smtp_tls_config: {server_name: smtp.example.com}\n  smtp_force_implicit_tls: true\n", receiver: "        tls_config: null\n"},
-		{name: "receiver overrides implicit TLS and TLS config", global: "  smtp_tls_config: {server_name: smtp.example.com}\n  smtp_force_implicit_tls: true\n", receiver: "        tls_config: {server_name: relay.example.com, min_version: TLS12, max_version: TLS13}\n        force_implicit_tls: false\n        threading: {enabled: true, thread_by_date: daily}\n", threading: `{"enabled":true,"thread_by_date":"daily"}`},
+		{name: "receiver inherits populated global", global: "  smtp_tls_config: {server_name: smtp.example.com}\n  smtp_force_implicit_tls: true\n", receiver: "        tls_config: null\n", implicitTLS: "on"},
+		{name: "receiver overrides implicit TLS and TLS config", global: "  smtp_tls_config: {server_name: smtp.example.com}\n  smtp_force_implicit_tls: true\n", receiver: "        tls_config: {server_name: relay.example.com, min_version: TLS12, max_version: TLS13}\n        force_implicit_tls: false\n        threading: {enabled: true, thread_by_date: daily}\n", threading: `{"enabled":true,"thread_by_date":"daily"}`, implicitTLS: "off"},
 		{name: "receiver password file", receiver: "        auth_password_file: unused.txt\n", difference: ".AuthPasswordFile"},
 		{name: "global secret file inherited despite inline secret", global: "  smtp_auth_secret_file: unused.txt\n", receiver: "        auth_secret: 'inline synthetic secret'\n", difference: ".AuthSecretFile"},
 		{name: "global password file not inherited over inline password", global: "  smtp_auth_password_file: unused.txt\n", receiver: "        auth_password: 'inline synthetic password'\n"},
@@ -181,6 +185,11 @@ receivers:
 			require.Equal(t, string(email_v0mimir1.Version), integration.Version)
 			var fields map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal(integration.Settings, &fields))
+			wantImplicitTLS := tc.implicitTLS
+			if wantImplicitTLS == "" {
+				wantImplicitTLS = "auto"
+			}
+			require.JSONEq(t, `"`+wantImplicitTLS+`"`, string(fields["force_implicit_tls"]))
 			if original.EmailConfigs[0].TLSConfig == nil {
 				require.Nil(t, local.EmailConfigs[0].TLSConfig)
 				require.NotContains(t, fields, "tls_config")
@@ -229,6 +238,8 @@ email_configs:
 			var legacy compat.Receiver
 			require.NoError(t, tc.decode([]byte(tc.input), &legacy))
 			require.NoError(t, legacy.Validate())
+			upstream := compat.DefinitionReceiverToUpstreamReceiver(legacy)
+			require.Nil(t, upstream.EmailConfigs[0].ForceImplicitTLS)
 			converted, err := notify.PostableMimirReceiverToPostableGrafanaReceiver(legacy)
 			require.NoError(t, err)
 			require.Len(t, converted.GrafanaManagedReceivers, 1)

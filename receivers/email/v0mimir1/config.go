@@ -33,6 +33,12 @@ const (
 	Version = schema.V0mimir1
 )
 
+const (
+	ImplicitTLSAuto = "auto"
+	ImplicitTLSOn   = "on"
+	ImplicitTLSOff  = "off"
+)
+
 // DefaultEmailSubject defines the default Subject header of an Email.
 var DefaultEmailSubject = `{{ template "email.default.subject" . }}`
 
@@ -63,11 +69,9 @@ type Config struct {
 	Text         string             `yaml:"text,omitempty" json:"text,omitempty"`
 	RequireTLS   *bool              `yaml:"require_tls,omitempty" json:"require_tls,omitempty"`
 	TLSConfig    *httpcfg.TLSConfig `yaml:"tls_config,omitempty" json:"tls_config,omitempty"`
-	// ForceImplicitTLS controls whether to use implicit TLS (direct TLS connection).
-	// true: force use of implicit TLS (direct TLS connection)
-	// false: force disable implicit TLS (use explicit TLS/STARTTLS if required)
-	// nil (default): auto-detect based on port (465=implicit, other=explicit) for backward compatibility
-	ForceImplicitTLS *bool            `yaml:"force_implicit_tls,omitempty" json:"force_implicit_tls,omitempty"`
+	// ForceImplicitTLS selects implicit TLS: on, off, or auto (also the empty value).
+	// Auto uses implicit TLS only on port 465.
+	ForceImplicitTLS string           `yaml:"force_implicit_tls,omitempty" json:"force_implicit_tls,omitempty"`
 	Threading        *ThreadingConfig `yaml:"threading,omitempty" json:"threading,omitempty"`
 }
 
@@ -132,6 +136,11 @@ func (c *Config) Validate() error {
 func (c *Config) validate() error {
 	if c.To == "" {
 		return errors.New("missing to address in email config")
+	}
+	switch c.ForceImplicitTLS {
+	case "", ImplicitTLSAuto, ImplicitTLSOn, ImplicitTLSOff:
+	default:
+		return errors.New("force_implicit_tls must be 'auto', 'on', or 'off'")
 	}
 	// Header names are case-insensitive, check for collisions.
 	normalizedHeaders := map[string]string{}
@@ -250,9 +259,14 @@ var Schema = schema.NewIntegrationSchemaVersion(schema.IntegrationSchemaVersion{
 		httpcfg.V0TLSConfigOption("tls_config"),
 		{
 			Label:        "Force implicit TLS",
-			Description:  "Use implicit TLS when true, or STARTTLS if required when false. Defaults to implicit TLS on port 465.",
-			Element:      schema.ElementTypeCheckbox,
+			Description:  "Auto (the default) uses implicit TLS only on port 465. On always uses implicit TLS. Off uses STARTTLS if required.",
+			Element:      schema.ElementTypeSelect,
 			PropertyName: "force_implicit_tls",
+			SelectOptions: []schema.SelectOption{
+				{Value: ImplicitTLSAuto, Label: "Auto"},
+				{Value: ImplicitTLSOn, Label: "On"},
+				{Value: ImplicitTLSOff, Label: "Off"},
+			},
 		},
 		{
 			Label:        "Email threading",

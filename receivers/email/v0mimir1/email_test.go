@@ -26,31 +26,6 @@ import (
 	"github.com/grafana/alerting/templates"
 )
 
-func TestEmailImplicitTLS(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		port     string
-		override *bool
-		want     bool
-	}{
-		{name: "465 inferred", port: "465", want: true},
-		{name: "465 enabled", port: "465", override: new(true), want: true},
-		{name: "465 disabled", port: "465", override: new(false), want: false},
-		{name: "587 inferred", port: "587", want: false},
-		{name: "587 enabled", port: "587", override: new(true), want: true},
-		{name: "587 disabled", port: "587", override: new(false), want: false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := Config{
-				Smarthost:        receivers.HostPort{Host: "localhost", Port: tc.port},
-				ForceImplicitTLS: tc.override,
-			}
-			e := New(&cfg, templates.ForTests(t).Template, log.NewNopLogger())
-			require.Equal(t, tc.want, e.useImplicitTLS())
-		})
-	}
-}
-
 func TestEmailAuthErrorsAndFallback(t *testing.T) {
 	e := &Email{conf: &Config{}, logger: log.NewNopLogger()}
 	auth, err := e.auth("CRAM-MD5")
@@ -129,7 +104,7 @@ func TestEmailNotifySMTP(t *testing.T) {
 		{name: "minimal config", response: "250 delivered"},
 		{name: "rejected final DATA", response: "451 synthetic final marker"},
 		{name: "rejected DATA command", response: "451 synthetic command marker", rejectDataCommand: true},
-		{name: "implicit TLS", mode: "implicit", response: "250 delivered", config: Config{ForceImplicitTLS: new(true), RequireTLS: new(true), TLSConfig: &httpcfg.TLSConfig{CA: string(ca)}}},
+		{name: "implicit TLS", mode: "implicit", response: "250 delivered", config: Config{ForceImplicitTLS: "on", RequireTLS: new(true), TLSConfig: &httpcfg.TLSConfig{CA: string(ca)}}},
 		{name: "STARTTLS", mode: "starttls", response: "250 delivered", config: Config{RequireTLS: new(true), TLSConfig: &httpcfg.TLSConfig{CA: string(ca)}}},
 		{name: "thread without date", response: "250 delivered", config: Config{Threading: &ThreadingConfig{Enabled: true, ThreadByDate: "none"}}, groupKey: "test-group-key", threadRootID: "<alert-e226460f856f9d19-@alertmanager>"},
 		{name: "different group has a different thread", response: "250 delivered", config: Config{Threading: &ThreadingConfig{Enabled: true, ThreadByDate: "none"}}, groupKey: "another-group-key", threadRootID: "<alert-add88dd3efa0eb58-@alertmanager>"},
@@ -204,7 +179,7 @@ func TestEmailNotifySMTP(t *testing.T) {
 func TestEmailNotifyOptionalTLS(t *testing.T) {
 	certSource := httptest.NewTLSServer(nil)
 	t.Cleanup(certSource.Close)
-	for _, mode := range []string{"implicit", "starttls"} {
+	for _, transport := range []struct{ mode, implicitTLS string }{{"implicit", "on"}, {"starttls", "off"}} {
 		for _, tc := range []struct {
 			name string
 			tls  *httpcfg.TLSConfig
@@ -212,7 +187,7 @@ func TestEmailNotifyOptionalTLS(t *testing.T) {
 			{name: "nil"},
 			{name: "empty", tls: &httpcfg.TLSConfig{}},
 		} {
-			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+			t.Run(transport.mode+"/"+tc.name, func(t *testing.T) {
 				listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = listener.Close() })
@@ -222,13 +197,13 @@ func TestEmailNotifyOptionalTLS(t *testing.T) {
 					From:             "from@example.com",
 					Smarthost:        receivers.HostPort{Host: "127.0.0.1", Port: fmt.Sprint(listener.Addr().(*net.TCPAddr).Port)},
 					RequireTLS:       new(true),
-					ForceImplicitTLS: new(mode == "implicit"),
+					ForceImplicitTLS: transport.implicitTLS,
 					TLSConfig:        tc.tls,
 				}
 				n := New(&cfg, templates.ForTests(t).Template, log.NewNopLogger())
 				done := make(chan error, 1)
 				go func() {
-					_, err := serveSMTP(listener, certSource.TLS, mode, "250 delivered", false)
+					_, err := serveSMTP(listener, certSource.TLS, transport.mode, "250 delivered", false)
 					done <- err
 				}()
 				retry, err := n.Notify(t.Context())

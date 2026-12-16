@@ -24,6 +24,9 @@ one against the selected upstream revision before removing it.
   effects when the caller does not supply a group key.
 - Direct settings can omit `require_tls`. The notifier retains its nil guard
   because only the upstream YAML loader guarantees a value.
+- The legacy editor uses `auto`, `on`, and `off` for `force_implicit_tls`.
+  Compat maps the effective upstream pointer (`nil`, `true`, or `false`) to
+  these values. Empty settings also use `auto`: only port 465 uses implicit TLS.
 - The receiver uses inline and decrypted credentials only. It does not support
   password or secret files. Strict import rejects effective file fields.
 - For final SMTP DATA failures, upstream v0.34.1 displays the full error
