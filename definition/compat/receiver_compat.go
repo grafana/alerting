@@ -87,6 +87,10 @@ func (c *Receiver) Validate() error {
 		}
 	}
 	for i, cfg := range c.EmailConfigs {
+		if cfg == nil {
+			errs = append(errs, fmt.Errorf("email [%d]: missing config", i))
+			continue
+		}
 		if err := cfg.Validate(); err != nil {
 			errs = append(errs, fmt.Errorf("email [%d]: %w", i, err))
 		}
@@ -168,8 +172,11 @@ func UpstreamReceiverToDefinitionReceiver(r config.Receiver) Receiver {
 			NotifierConfig: receivers.NotifierConfig(c.NotifierConfig),
 			HTTPConfig:     httpcfg.FromCommonHTTPClientConfig(c.HTTPConfig),
 			WebhookURL:     (*receivers.SecretURL)(c.WebhookURL),
+			Content:        c.Content,
 			Title:          c.Title,
 			Message:        c.Message,
+			Username:       c.Username,
+			AvatarURL:      c.AvatarURL,
 		})
 	}
 
@@ -362,6 +369,7 @@ func UpstreamReceiverToDefinitionReceiver(r config.Receiver) Receiver {
 			APIUrl:               (*receivers.URL)(c.APIUrl),
 			BotToken:             receivers.Secret(c.BotToken),
 			ChatID:               c.ChatID,
+			MessageThreadID:      c.MessageThreadID,
 			Message:              c.Message,
 			DisableNotifications: c.DisableNotifications,
 			ParseMode:            c.ParseMode,
@@ -431,8 +439,11 @@ func DefinitionReceiverToUpstreamReceiver(r Receiver) config.Receiver {
 			NotifierConfig: amcommoncfg.NotifierConfig(c.NotifierConfig),
 			HTTPConfig:     c.HTTPConfig.ToCommonHTTPClientConfig(),
 			WebhookURL:     (*amcommoncfg.SecretURL)(c.WebhookURL),
+			Content:        c.Content,
 			Title:          c.Title,
 			Message:        c.Message,
+			Username:       c.Username,
+			AvatarURL:      c.AvatarURL,
 		})
 	}
 
@@ -626,6 +637,7 @@ func DefinitionReceiverToUpstreamReceiver(r Receiver) config.Receiver {
 			APIUrl:               (*amcommoncfg.URL)(c.APIUrl),
 			BotToken:             commonconfig.Secret(c.BotToken),
 			ChatID:               c.ChatID,
+			MessageThreadID:      c.MessageThreadID,
 			Message:              c.Message,
 			DisableNotifications: c.DisableNotifications,
 			ParseMode:            c.ParseMode,

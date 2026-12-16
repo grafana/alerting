@@ -23,14 +23,17 @@ import (
 
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
 	"github.com/grafana/alerting/receivers"
+	"github.com/grafana/alerting/receivers/schema"
 	receiversTesting "github.com/grafana/alerting/receivers/testing"
 )
 
 func TestTelegramConfiguration(t *testing.T) {
 	tc := []struct {
-		name     string
-		in       string
-		expected error
+		name         string
+		in           string
+		wantThreadID int
+		wantAPIURL   string
+		expected     error
 	}{
 		{
 			name: "with no bot_token - it fails",
@@ -40,11 +43,24 @@ bot_token: ''
 			expected: errors.New("missing bot_token on telegram_config"),
 		},
 		{
-			name: "with bot_token and chat_id set - it succeeds",
+			name: "with bot_token, chat_id, and message_thread_id set - it succeeds",
 			in: `
 bot_token: xyz
 chat_id: 123
+message_thread_id: 1357
 `,
+			wantThreadID: 1357,
+			wantAPIURL:   "https://api.telegram.org",
+		},
+		{
+			name:       "custom api_url",
+			in:         "bot_token: xyz\nchat_id: 123\napi_url: https://telegram.example.org",
+			wantAPIURL: "https://telegram.example.org",
+		},
+		{
+			name:     "null api_url",
+			in:       "bot_token: xyz\nchat_id: 123\napi_url: null",
+			expected: errors.New("missing api_url on telegram_config"),
 		},
 		{
 			name: "with no chat_id set - it fails",
@@ -63,7 +79,8 @@ parse_mode: invalid
 			expected: errors.New("unknown parse_mode on telegram_config, must be Markdown, MarkdownV2, HTML or empty string"),
 		},
 		{
-			name: "json tags are supported",
+			name:       "json tags are supported",
+			wantAPIURL: "https://api.telegram.org",
 			in: `
 token: xyz
 chat: 123
@@ -78,8 +95,20 @@ parse_mode: Markdown
 			err := yaml.UnmarshalStrict([]byte(tt.in), &cfg)
 
 			require.Equal(t, tt.expected, err)
+			if err == nil {
+				require.Equal(t, tt.wantThreadID, cfg.MessageThreadID)
+				require.Equal(t, tt.wantAPIURL, cfg.APIUrl.String())
+			}
 		})
 	}
+}
+
+func TestMessageThreadIDSchema(t *testing.T) {
+	field, ok := Schema(nil).GetField(schema.ParseIntegrationPath("message_thread_id"))
+	require.True(t, ok)
+	require.Equal(t, schema.InputType("number"), field.InputType)
+	require.False(t, field.Required)
+	require.False(t, field.Secure)
 }
 
 func TestValidate(t *testing.T) {
@@ -142,6 +171,20 @@ func TestValidate(t *testing.T) {
 
 func TestNewConfig(t *testing.T) {
 	defaultHTTPConfig := httpcfg.DefaultHTTPClientConfig
+	minimalConfig := Config{
+		NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
+		HTTPConfig:     &defaultHTTPConfig,
+		APIUrl:         receivers.MustParseURL("https://api.telegram.org"),
+		BotToken:       "test-token",
+		ChatID:         123,
+		Message:        DefaultConfig.Message,
+		ParseMode:      DefaultConfig.ParseMode,
+	}
+	customURLConfig := minimalConfig
+	customURLConfig.APIUrl = receivers.MustParseURL("https://telegram.example.org")
+	threadConfig := minimalConfig
+	threadConfig.MessageThreadID = 1357
+	const threadIDError = "Config.message_thread_id of type int"
 
 	cases := []struct {
 		name              string
@@ -171,14 +214,63 @@ func TestNewConfig(t *testing.T) {
 				"token": "test-token",
 				"chat": 123
 			}`,
-			expectedConfig: Config{
-				NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
-				HTTPConfig:     &defaultHTTPConfig,
-				BotToken:       "test-token",
-				ChatID:         123,
-				Message:        DefaultConfig.Message,
-				ParseMode:      DefaultConfig.ParseMode,
-			},
+			expectedConfig: minimalConfig,
+		},
+		{
+			name:           "Custom api_url",
+			settings:       `{"token":"test-token","chat":123,"api_url":"https://telegram.example.org"}`,
+			expectedConfig: customURLConfig,
+		},
+		{
+			name:              "Null api_url",
+			settings:          `{"token":"test-token","chat":123,"api_url":null}`,
+			expectedInitError: "missing api_url on telegram_config",
+		},
+		// The base ignored this key. The loader now decodes it as an integer.
+		{
+			name:           "Null message_thread_id",
+			settings:       `{"token":"test-token","chat":123,"message_thread_id":null}`,
+			expectedConfig: minimalConfig,
+		},
+		{
+			name:           "Zero message_thread_id",
+			settings:       `{"token":"test-token","chat":123,"message_thread_id":0}`,
+			expectedConfig: minimalConfig,
+		},
+		{
+			name:           "Integer message_thread_id",
+			settings:       `{"token":"test-token","chat":123,"message_thread_id":1357}`,
+			expectedConfig: threadConfig,
+		},
+		{
+			name:              "Empty string message_thread_id",
+			settings:          `{"token":"test-token","chat":123,"message_thread_id":""}`,
+			expectedInitError: threadIDError,
+		},
+		{
+			name:              "Quoted integer message_thread_id",
+			settings:          `{"token":"test-token","chat":123,"message_thread_id":"1357"}`,
+			expectedInitError: threadIDError,
+		},
+		{
+			name:              "Object message_thread_id",
+			settings:          `{"token":"test-token","chat":123,"message_thread_id":{}}`,
+			expectedInitError: threadIDError,
+		},
+		{
+			name:              "Boolean message_thread_id",
+			settings:          `{"token":"test-token","chat":123,"message_thread_id":true}`,
+			expectedInitError: threadIDError,
+		},
+		{
+			name:              "Fractional message_thread_id",
+			settings:          `{"token":"test-token","chat":123,"message_thread_id":1.5}`,
+			expectedInitError: threadIDError,
+		},
+		{
+			name:              "Overflowing message_thread_id",
+			settings:          `{"token":"test-token","chat":123,"message_thread_id":9223372036854775808}`,
+			expectedInitError: threadIDError,
 		},
 		{
 			name:     "Secret token from decrypt",
@@ -189,6 +281,7 @@ func TestNewConfig(t *testing.T) {
 			expectedConfig: Config{
 				NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
 				HTTPConfig:     &defaultHTTPConfig,
+				APIUrl:         minimalConfig.APIUrl,
 				BotToken:       "secret-token",
 				ChatID:         123,
 				Message:        DefaultConfig.Message,
@@ -207,6 +300,7 @@ func TestNewConfig(t *testing.T) {
 			expectedConfig: Config{
 				NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
 				HTTPConfig:     &defaultHTTPConfig,
+				APIUrl:         minimalConfig.APIUrl,
 				BotToken:       "override",
 				ChatID:         123,
 				Message:        DefaultConfig.Message,
@@ -217,7 +311,7 @@ func TestNewConfig(t *testing.T) {
 			name:     "FullValidConfigForTesting is valid",
 			settings: FullValidConfigForTesting,
 			expectedConfig: func() Config {
-				cfg := DefaultConfig
+				cfg := configWithDefaults()
 				_ = json.Unmarshal([]byte(FullValidConfigForTesting), &cfg)
 				httpCfg := httpcfg.DefaultHTTPClientConfig
 				cfg.HTTPConfig = &httpCfg

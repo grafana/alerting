@@ -23,6 +23,7 @@ import (
 	commoncfg "github.com/prometheus/common/config"
 	"gopkg.in/telebot.v3"
 
+	alertinghttp "github.com/grafana/alerting/http"
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
 	"github.com/grafana/alerting/logging"
 	"github.com/prometheus/alertmanager/notify"
@@ -67,23 +68,37 @@ func (n *Notifier) SendResolved() bool { return n.conf.SendResolved() }
 
 func (n *Notifier) Notify(ctx context.Context, alert ...*types.Alert) (bool, error) {
 	var (
-		err  error
-		data = notify.GetTemplateData(ctx, n.tmpl, alert, logging.NewSlogLogger(n.logger))
-		tmpl = notify.TmplText(n.tmpl, data, &err)
+		err         error
+		data        = notify.GetTemplateData(ctx, n.tmpl, alert, logging.NewSlogLogger(n.logger))
+		tmpl        = notify.TmplText(n.tmpl, data, &err)
+		messageText string
+		truncated   bool
 	)
-
-	if n.conf.ParseMode == "HTML" {
-		tmpl = notify.TmplHTML(n.tmpl, data, &err)
-	}
 
 	key, ok := notify.GroupKey(ctx)
 	if !ok {
 		return false, fmt.Errorf("group key missing")
 	}
 
-	messageText, truncated := notify.TruncateInRunes(tmpl(n.conf.Message), maxMessageLenRunes)
-	if truncated {
-		level.Warn(n.logger).Log("msg", "Truncated message", "alert", key, "max_runes", maxMessageLenRunes)
+	switch n.conf.ParseMode {
+	case "HTML":
+		tmpl = notify.TmplHTML(n.tmpl, data, &err)
+		messageText = tmpl(n.conf.Message)
+		if err != nil {
+			return false, err
+		}
+		if len([]rune(messageText)) > maxMessageLenRunes {
+			messageText = `Alertmanager notification could not be sent: message length exceeds Telegram limits.
+			Please check the template used for producing the message content.`
+		}
+	default:
+		messageText, truncated = notify.TruncateInRunes(tmpl(n.conf.Message), maxMessageLenRunes)
+		if err != nil {
+			return false, err
+		}
+		if truncated {
+			level.Warn(n.logger).Log("msg", "Truncated message", "alert", key, "max_runes", maxMessageLenRunes)
+		}
 	}
 
 	n.client.Token, err = n.getBotToken()
@@ -94,9 +109,11 @@ func (n *Notifier) Notify(ctx context.Context, alert ...*types.Alert) (bool, err
 	message, err := n.client.Send(telebot.ChatID(n.conf.ChatID), messageText, &telebot.SendOptions{
 		DisableNotification:   n.conf.DisableNotifications,
 		DisableWebPagePreview: true,
+		ThreadID:              n.conf.MessageThreadID,
+		ParseMode:             n.conf.ParseMode,
 	})
 	if err != nil {
-		return true, err
+		return true, alertinghttp.RedactURL(err)
 	}
 	level.Debug(n.logger).Log("msg", "Telegram message successfully published", "message_id", message.ID, "chat_id", message.Chat.ID)
 
