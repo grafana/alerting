@@ -617,39 +617,51 @@ Labels:
 }
 
 func TestTemplateExternalURLWarning(t *testing.T) {
-	am, _ := setupAMTest(t)
-	cfg, err := templates.NewConfig("grafana", "http://localhost:3000/", "", templates.DefaultLimits)
-	require.NoError(t, err)
-	am.templates, err = templates.NewFactory(nil, cfg, log.NewNopLogger())
-	require.NoError(t, err)
-	const bad = `{{ define "link" }}{{ .ExternalURL }}/alerting/list{{ end }}`
+	const slashURL = "http://localhost:3000/"
+	direct := `{{ define "link" }}{{ .ExternalURL }}/alerting/list{{ end }}`
+	helper := `{{ define "base" }}{{ .ExternalURL }}{{ end }}{{ define "link" }}{{ template "base" . }}/alerting/list{{ end }}`
+	// The slash is only added for the submitted alert's labels.
+	dataDependent := `{{ define "link" }}{{ if eq .CommonLabels.lbl1 "val1" }}{{ .ExternalURL }}/x{{ end }}{{ end }}`
 
-	t.Run("warns and still renders", func(t *testing.T) {
-		res, err := am.TestTemplate(context.Background(), TestTemplatesConfigBodyParams{
-			Alerts: []*amv2.PostableAlert{&simpleAlert}, Name: "link", Template: bad,
-		})
-		require.NoError(t, err)
-		require.Len(t, res.Results, 1)
-		assert.Contains(t, res.Results[0].Text, "/alerting/list")
-		require.Len(t, res.Warnings, 1)
-		assert.Equal(t, "link", res.Warnings[0].Name)
-		assert.Contains(t, res.Warnings[0].Message, "{{ .ExternalURL }}alerting/list")
-		assert.Empty(t, res.Errors)
-	})
+	tests := []struct {
+		name         string
+		externalURL  string
+		tmpl         string
+		kind         templates.Kind
+		skip         bool
+		wantWarnings []string
+	}{
+		{name: "direct: warns", externalURL: slashURL, tmpl: direct, wantWarnings: []string{"link"}},
+		{name: "through helper: warns", externalURL: slashURL, tmpl: helper, wantWarnings: []string{"link"}},
+		{name: "depends on alert data: warns", externalURL: slashURL, tmpl: dataDependent, wantWarnings: []string{"link"}},
+		{name: "no leading slash: passes", externalURL: slashURL, tmpl: `{{ define "link" }}{{ .ExternalURL }}alerting/list{{ end }}`},
+		{name: "space after: passes", externalURL: slashURL, tmpl: `{{ define "link" }}{{ .ExternalURL }} /alerting/list{{ end }}`},
+		{name: "unrelated slash: passes", externalURL: slashURL, tmpl: `{{ define "link" }}{{ .Alerts.Firing | len }}/3{{ end }}`},
+		{name: "config without trailing slash: passes", externalURL: "http://localhost:3000", tmpl: direct},
+		{name: "skip flag: passes", externalURL: slashURL, tmpl: direct, skip: true},
+		{name: "mimir kind: passes", externalURL: slashURL, tmpl: direct, kind: templates.MimirKind},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			am, _ := setupAMTest(t)
+			cfg, err := templates.NewConfig("grafana", tc.externalURL, "", templates.DefaultLimits)
+			require.NoError(t, err)
+			am.templates, err = templates.NewFactory(nil, cfg, log.NewNopLogger())
+			require.NoError(t, err)
 
-	t.Run("skip flag", func(t *testing.T) {
-		res, err := am.TestTemplate(context.Background(), TestTemplatesConfigBodyParams{
-			Alerts: []*amv2.PostableAlert{&simpleAlert}, Name: "link", Template: bad, SkipExternalURLCheck: true,
-		})
-		require.NoError(t, err)
-		assert.Empty(t, res.Warnings)
-	})
+			res, err := am.TestTemplate(context.Background(), TestTemplatesConfigBodyParams{
+				Alerts: []*amv2.PostableAlert{&simpleAlert}, Name: "link", Template: tc.tmpl, Kind: tc.kind, SkipExternalURLCheck: tc.skip,
+			})
+			require.NoError(t, err)
+			assert.Empty(t, res.Errors)
+			require.NotEmpty(t, res.Results, "a warned template still renders")
 
-	t.Run("mimir kind", func(t *testing.T) {
-		res, err := am.TestTemplate(context.Background(), TestTemplatesConfigBodyParams{
-			Alerts: []*amv2.PostableAlert{&simpleAlert}, Name: "link", Template: bad, Kind: templates.MimirKind,
+			var names []string
+			for _, w := range res.Warnings {
+				names = append(names, w.Name)
+				assert.Contains(t, w.Message, "{{ .ExternalURL }}alerting/list")
+			}
+			assert.Equal(t, tc.wantWarnings, names)
 		})
-		require.NoError(t, err)
-		assert.Empty(t, res.Warnings)
-	})
+	}
 }

@@ -746,6 +746,10 @@ func TestTemplate(ctx context.Context, c TestTemplatesConfigBodyParams, tmplsFac
 	data := templates.ExtendData(promTmplData, logger)
 	data.AppVersion = newTmpl.AppVersion
 
+	// A slash right after a configured ExternalURL that already ends with one renders as "//".
+	// Mimir templates are skipped because an external Alertmanager trims the slash.
+	checkExternalURL := !c.SkipExternalURLCheck && tc.Kind != templates.MimirKind && strings.HasSuffix(data.ExternalURL, "/")
+
 	// Iterate over each definition in the template and evaluate it.
 	var results TestTemplatesResults
 	for _, def := range definitions {
@@ -762,19 +766,12 @@ func TestTemplate(ctx context.Context, c TestTemplatesConfigBodyParams, tmplsFac
 				Text:  res,
 				Scope: scope,
 			})
-		}
-	}
-
-	if !c.SkipExternalURLCheck {
-		findings, err := templates.CheckExternalURLDoubleSlash(tmplsFactory, tc, templates.WithExternalURLCheckData(DefaultReceiverName, labels, alerts))
-		if err != nil {
-			return nil, err
-		}
-		for _, f := range findings {
-			results.Warnings = append(results.Warnings, TestTemplatesWarning{
-				Name:    f.Name,
-				Message: templates.ExternalURLWarningMessage(),
-			})
+			if checkExternalURL && strings.Contains(res, data.ExternalURL+"/") {
+				results.Warnings = append(results.Warnings, TestTemplatesWarning{
+					Name:    def,
+					Message: externalURLDoubleSlashMessage,
+				})
+			}
 		}
 	}
 

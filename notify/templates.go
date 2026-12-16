@@ -26,7 +26,7 @@ type TestTemplatesConfigBodyParams struct {
 	// Kind of template to test. Default is Grafana
 	Kind templates.Kind
 
-	// SkipExternalURLCheck disables the warning for templates that put a slash right after ExternalURL.
+	// SkipExternalURLCheck disables the warning when a preview contains a double slash after the external URL.
 	SkipExternalURLCheck bool
 }
 
@@ -74,6 +74,9 @@ const (
 	InvalidTemplate TemplateErrorKind = "invalid_template"
 	ExecutionError  TemplateErrorKind = "execution_error"
 )
+
+const externalURLDoubleSlashMessage = "The output contains a double slash after the external URL, which already ends with a slash. " +
+	"Remove the leading slash that follows it, for example {{ .ExternalURL }}alerting/list instead of {{ .ExternalURL }}/alerting/list."
 
 const (
 	DefaultReceiverName    = "TestReceiver"
