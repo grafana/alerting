@@ -34,6 +34,9 @@ func TestRoundTrip_DefinitionToUpstreamToDefinition(t *testing.T) {
 	upstream := compat.DefinitionReceiverToUpstreamReceiver(original)
 	roundTripped := compat.UpstreamReceiverToDefinitionReceiver(upstream)
 
+	// A missing legacy setting reimports as the explicit auto option.
+	require.Empty(t, original.EmailConfigs[0].ForceImplicitTLS)
+	original.EmailConfigs[0].ForceImplicitTLS = "auto"
 	require.Equal(t, original, roundTripped)
 }
 

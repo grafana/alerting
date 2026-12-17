@@ -181,21 +181,38 @@ func UpstreamReceiverToDefinitionReceiver(r config.Receiver) Receiver {
 	}
 
 	for _, c := range r.EmailConfigs {
+		var tlsConfig *httpcfg.TLSConfig
+		if c.TLSConfig != nil {
+			tlsConfig = new(httpcfg.FromCommonTLSConfig(*c.TLSConfig))
+		}
+		var threading *email_v0mimir1.ThreadingConfig
+		if c.Threading != (config.ThreadingConfig{}) {
+			threading = new(email_v0mimir1.ThreadingConfig(c.Threading))
+		}
+		forceImplicitTLS := email_v0mimir1.ImplicitTLSAuto
+		if c.ForceImplicitTLS != nil {
+			forceImplicitTLS = email_v0mimir1.ImplicitTLSOff
+			if *c.ForceImplicitTLS {
+				forceImplicitTLS = email_v0mimir1.ImplicitTLSOn
+			}
+		}
 		def.EmailConfigs = append(def.EmailConfigs, &email_v0mimir1.Config{
-			NotifierConfig: receivers.NotifierConfig(c.NotifierConfig),
-			To:             c.To,
-			From:           c.From,
-			Hello:          c.Hello,
-			Smarthost:      receivers.HostPort(c.Smarthost),
-			AuthUsername:   c.AuthUsername,
-			AuthPassword:   receivers.Secret(c.AuthPassword),
-			AuthSecret:     receivers.Secret(c.AuthSecret),
-			AuthIdentity:   c.AuthIdentity,
-			Headers:        c.Headers,
-			HTML:           c.HTML,
-			Text:           c.Text,
-			RequireTLS:     c.RequireTLS,
-			TLSConfig:      httpcfg.FromCommonTLSConfig(c.TLSConfig),
+			NotifierConfig:   receivers.NotifierConfig(c.NotifierConfig),
+			To:               c.To,
+			From:             c.From,
+			Hello:            c.Hello,
+			Smarthost:        receivers.HostPort(c.Smarthost),
+			AuthUsername:     c.AuthUsername,
+			AuthPassword:     receivers.Secret(c.AuthPassword),
+			AuthSecret:       receivers.Secret(c.AuthSecret),
+			AuthIdentity:     c.AuthIdentity,
+			Headers:          c.Headers,
+			HTML:             c.HTML,
+			Text:             c.Text,
+			RequireTLS:       c.RequireTLS,
+			TLSConfig:        tlsConfig,
+			ForceImplicitTLS: forceImplicitTLS,
+			Threading:        threading,
 		})
 	}
 
@@ -448,21 +465,40 @@ func DefinitionReceiverToUpstreamReceiver(r Receiver) config.Receiver {
 	}
 
 	for _, c := range r.EmailConfigs {
+		var threading config.ThreadingConfig
+		if c.Threading != nil {
+			threading = config.ThreadingConfig(*c.Threading)
+		}
+		var tlsConfig *commonconfig.TLSConfig
+		if c.TLSConfig != nil {
+			tlsConfig = new(httpcfg.ToCommonTLSConfig(*c.TLSConfig))
+		}
+		var forceImplicitTLS *bool
+		switch c.ForceImplicitTLS {
+		case email_v0mimir1.ImplicitTLSOn:
+			forceImplicitTLS = new(true)
+		case email_v0mimir1.ImplicitTLSOff:
+			forceImplicitTLS = new(false)
+		case "", email_v0mimir1.ImplicitTLSAuto:
+			// Keep nil for port-based inference.
+		}
 		upstream.EmailConfigs = append(upstream.EmailConfigs, &config.EmailConfig{
-			NotifierConfig: amcommoncfg.NotifierConfig(c.NotifierConfig),
-			To:             c.To,
-			From:           c.From,
-			Hello:          c.Hello,
-			Smarthost:      config.HostPort(c.Smarthost),
-			AuthUsername:   c.AuthUsername,
-			AuthPassword:   config.Secret(c.AuthPassword),
-			AuthSecret:     config.Secret(c.AuthSecret),
-			AuthIdentity:   c.AuthIdentity,
-			Headers:        c.Headers,
-			HTML:           c.HTML,
-			Text:           c.Text,
-			RequireTLS:     c.RequireTLS,
-			TLSConfig:      httpcfg.ToCommonTLSConfig(c.TLSConfig),
+			NotifierConfig:   amcommoncfg.NotifierConfig(c.NotifierConfig),
+			To:               c.To,
+			From:             c.From,
+			Hello:            c.Hello,
+			Smarthost:        config.HostPort(c.Smarthost),
+			AuthUsername:     c.AuthUsername,
+			AuthPassword:     commonconfig.Secret(c.AuthPassword),
+			AuthSecret:       commonconfig.Secret(c.AuthSecret),
+			AuthIdentity:     c.AuthIdentity,
+			Headers:          c.Headers,
+			HTML:             c.HTML,
+			Text:             c.Text,
+			RequireTLS:       c.RequireTLS,
+			TLSConfig:        tlsConfig,
+			ForceImplicitTLS: forceImplicitTLS,
+			Threading:        threading,
 		})
 	}
 

@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"net/textproto"
+	"slices"
 
 	commoncfg "github.com/prometheus/common/config"
 
@@ -31,6 +32,41 @@ const (
 	Type    = schema.EmailType
 	Version = schema.V0mimir1
 )
+
+// ImplicitTLSMode selects how the notifier uses implicit TLS.
+type ImplicitTLSMode string
+
+const (
+	ImplicitTLSAuto ImplicitTLSMode = "auto"
+	ImplicitTLSOn   ImplicitTLSMode = "on"
+	ImplicitTLSOff  ImplicitTLSMode = "off"
+)
+
+// UnmarshalJSON validates each value before it can replace an earlier value.
+func (m *ImplicitTLSMode) UnmarshalJSON(data []byte) error {
+	var value *string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return fmt.Errorf("force_implicit_tls: %w", err)
+	}
+	var mode ImplicitTLSMode
+	if value != nil {
+		mode = ImplicitTLSMode(*value)
+	}
+	if err := mode.validate(); err != nil {
+		return err
+	}
+	*m = mode
+	return nil
+}
+
+func (m ImplicitTLSMode) validate() error {
+	switch m {
+	case "", ImplicitTLSAuto, ImplicitTLSOn, ImplicitTLSOff:
+		return nil
+	default:
+		return errors.New("force_implicit_tls must be 'auto', 'on', or 'off'")
+	}
+}
 
 // DefaultEmailSubject defines the default Subject header of an Email.
 var DefaultEmailSubject = `{{ template "email.default.subject" . }}`
@@ -61,7 +97,17 @@ type Config struct {
 	HTML         string             `yaml:"html,omitempty" json:"html,omitempty"`
 	Text         string             `yaml:"text,omitempty" json:"text,omitempty"`
 	RequireTLS   *bool              `yaml:"require_tls,omitempty" json:"require_tls,omitempty"`
-	TLSConfig    httpcfg.TLSConfig  `yaml:"tls_config,omitempty" json:"tls_config,omitempty"`
+	TLSConfig    *httpcfg.TLSConfig `yaml:"tls_config,omitempty" json:"tls_config,omitempty"`
+	// ForceImplicitTLS selects implicit TLS: on, off, or auto (also the empty value).
+	// Auto uses implicit TLS only on port 465.
+	ForceImplicitTLS ImplicitTLSMode  `yaml:"force_implicit_tls,omitempty" json:"force_implicit_tls,omitempty"`
+	Threading        *ThreadingConfig `yaml:"threading,omitempty" json:"threading,omitempty"`
+}
+
+// ThreadingConfig configures mail threading.
+type ThreadingConfig struct {
+	Enabled      bool   `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	ThreadByDate string `yaml:"thread_by_date,omitempty" json:"thread_by_date,omitempty"`
 }
 
 // UnmarshalYAML implements the yaml.Unmarshaler interface.
@@ -87,6 +133,9 @@ func NewConfig(jsonData json.RawMessage, decrypt receivers.DecryptFunc) (Config,
 		settings.AuthSecret = decrypted
 	}
 	if decrypted, ok := decrypt.GetPath(schema.NewIntegrationFieldPath("tls_config", "key")); ok {
+		if settings.TLSConfig == nil {
+			settings.TLSConfig = &httpcfg.TLSConfig{}
+		}
 		settings.TLSConfig.Key = commoncfg.Secret(decrypted)
 	}
 	if err := settings.Validate(); err != nil {
@@ -105,8 +154,10 @@ func (c *Config) Validate() error {
 	if c.From == "" {
 		return errors.New("missing from address in email config")
 	}
-	if err := c.TLSConfig.Validate(); err != nil {
-		return fmt.Errorf("invalid tls_config: %w", err)
+	if c.TLSConfig != nil {
+		if err := c.TLSConfig.Validate(); err != nil {
+			return fmt.Errorf("invalid tls_config: %w", err)
+		}
 	}
 	return nil
 }
@@ -114,6 +165,9 @@ func (c *Config) Validate() error {
 func (c *Config) validate() error {
 	if c.To == "" {
 		return errors.New("missing to address in email config")
+	}
+	if err := c.ForceImplicitTLS.validate(); err != nil {
+		return err
 	}
 	// Header names are case-insensitive, check for collisions.
 	normalizedHeaders := map[string]string{}
@@ -125,6 +179,18 @@ func (c *Config) validate() error {
 		normalizedHeaders[normalized] = v
 	}
 	c.Headers = normalizedHeaders
+
+	if c.Threading != nil && c.Threading.Enabled {
+		if _, ok := normalizedHeaders["References"]; ok {
+			return errors.New("conflicting configuration: threading.enabled conflicts with custom References header")
+		}
+		if _, ok := normalizedHeaders["In-Reply-To"]; ok {
+			return errors.New("conflicting configuration: threading.enabled conflicts with custom In-Reply-To header")
+		}
+		if !slices.Contains([]string{"none", "daily"}, c.Threading.ThreadByDate) {
+			return errors.New("threading.thread_by_date must be either 'none' or 'daily'")
+		}
+	}
 
 	return nil
 }
@@ -218,6 +284,40 @@ var Schema = schema.NewIntegrationSchemaVersion(schema.IntegrationSchemaVersion{
 			PropertyName: "headers",
 		},
 		httpcfg.V0TLSConfigOption("tls_config"),
+		{
+			Label:        "Force implicit TLS",
+			Description:  "Auto (the default) uses implicit TLS only on port 465. On always uses implicit TLS. Off uses STARTTLS if required.",
+			Element:      schema.ElementTypeSelect,
+			PropertyName: "force_implicit_tls",
+			SelectOptions: []schema.SelectOption{
+				{Value: string(ImplicitTLSAuto), Label: "Auto"},
+				{Value: string(ImplicitTLSOn), Label: "On"},
+				{Value: string(ImplicitTLSOff), Label: "Off"},
+			},
+		},
+		{
+			Label:        "Email threading",
+			Description:  "Group messages for the same alert group in an email thread.",
+			Element:      schema.ElementTypeSubform,
+			PropertyName: "threading",
+			SubformOptions: []schema.Field{
+				{
+					Label:        "Enable threading",
+					Element:      schema.ElementTypeCheckbox,
+					PropertyName: "enabled",
+				},
+				{
+					Label:        "Thread by date",
+					Description:  "Select a date grouping when threading is enabled.",
+					Element:      schema.ElementTypeSelect,
+					PropertyName: "thread_by_date",
+					SelectOptions: []schema.SelectOption{
+						{Value: "none", Label: "No date grouping"},
+						{Value: "daily", Label: "Daily"},
+					},
+				},
+			},
+		},
 	},
 })
 
