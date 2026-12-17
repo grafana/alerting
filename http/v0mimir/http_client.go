@@ -300,6 +300,7 @@ func V0HttpConfigOption() schema.Field {
 					InputType:    schema.InputTypeText,
 					PropertyName: "token_url",
 					Required:     true,
+					Protected:    true,
 				},
 				{
 					Label:        "Scopes",

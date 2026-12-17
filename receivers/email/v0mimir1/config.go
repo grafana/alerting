@@ -153,6 +153,7 @@ var Schema = schema.NewIntegrationSchemaVersion(schema.IntegrationSchemaVersion{
 			Element:      schema.ElementTypeInput,
 			InputType:    schema.InputTypeText,
 			PropertyName: "smarthost",
+			Protected:    true,
 		},
 		{
 			Label:        "Hello",
