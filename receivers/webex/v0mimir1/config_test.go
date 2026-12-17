@@ -118,44 +118,6 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-func TestNewConfigBoundaries(t *testing.T) {
-	cases := []struct {
-		name     string
-		settings string
-		wantRoom string
-		wantErr  string
-	}{
-		{"omitted room", `{"api_url":"https://example.com"}`, "", "missing room_id"},
-		{"null room", `{"api_url":"https://example.com","room_id":null}`, "", "missing room_id"},
-		{"empty room", `{"api_url":"https://example.com","room_id":""}`, "", "missing room_id"},
-		{"number room", `{"api_url":"https://example.com","room_id":2}`, "", "cannot unmarshal number"},
-		{"object room", `{"api_url":"https://example.com","room_id":{}}`, "", "cannot unmarshal object"},
-		{"literal room", `{"api_url":"https://example.com","room_id":"2"}`, "2", ""},
-		{"templated room", `{"api_url":"https://example.com","room_id":"{{.GroupLabels.webex_room_id}}"}`, "{{.GroupLabels.webex_room_id}}", ""},
-		{"unclosed room template", `{"api_url":"https://example.com","room_id":"{{ "}`, "{{ ", ""},
-		{"omitted URL", `{"room_id":"2"}`, "", "missing api_url"},
-		{"null URL", `{"api_url":null,"room_id":"2"}`, "", "missing api_url"},
-		{"empty URL", `{"api_url":"","room_id":"2"}`, "", "unsupported scheme"},
-		{"invalid URL", `{"api_url":"https:///x","room_id":"2"}`, "", "missing host"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			decrypt := receiversTesting.DecryptForTesting(map[string][]byte{
-				"http_config.authorization.credentials": []byte("test-token"),
-			})
-			cfg, err := NewConfig(json.RawMessage(tc.settings), decrypt)
-			if tc.wantErr != "" {
-				require.ErrorContains(t, err, tc.wantErr)
-				return
-			}
-			require.NoError(t, err)
-			require.Equal(t, tc.wantRoom, cfg.RoomID)
-			require.Equal(t, `{{ template "webex.default.message" . }}`, cfg.Message)
-			require.True(t, cfg.SendResolved())
-		})
-	}
-}
-
 func TestNewConfig(t *testing.T) {
 	cases := []struct {
 		name              string

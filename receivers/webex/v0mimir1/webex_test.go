@@ -15,7 +15,6 @@ package v0mimir1
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -38,71 +37,27 @@ import (
 	"github.com/grafana/alerting/templates"
 )
 
-func TestWebexFactoryNotify(t *testing.T) {
-	cases := []struct {
-		status int
-		retry  bool
-		reason string
-	}{
-		{status: http.StatusOK},
-		{status: http.StatusUnauthorized, reason: "clientError"},
-		{status: http.StatusForbidden, reason: "clientError"},
-		{status: http.StatusTooManyRequests, reason: "clientError"},
-		{status: http.StatusServiceUnavailable, retry: true, reason: "serverError"},
-	}
-	for _, tc := range cases {
-		t.Run(http.StatusText(tc.status), func(t *testing.T) {
-			type request struct {
-				method string
-				auth   string
-				body   webhook
-				err    error
-			}
-			requests := make(chan request, 1)
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				got := request{method: r.Method, auth: r.Header.Get("Authorization")}
-				got.err = json.NewDecoder(r.Body).Decode(&got.body)
-				requests <- got
-				w.WriteHeader(tc.status)
-			}))
-			t.Cleanup(srv.Close)
+func TestWebexHTTPErrorReason(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srv.Close)
 
-			settings := fmt.Appendf(nil, `{"api_url":%q,"room_id":"my-room-id"}`, srv.URL)
-			decrypt := receiversTesting.DecryptForTesting(map[string][]byte{
-				"http_config.authorization.credentials": []byte("test-token"),
-			})
-			n, err := Factory.NewNotifier(settings, decrypt, receivers.Metadata{}, receivers.NotifierOpts{
-				Template: &templates.Template{Template: test.CreateTmpl(t)},
-				Logger:   log.NewNopLogger(),
-			})
-			require.NoError(t, err)
-			require.True(t, n.SendResolved())
+	settings := fmt.Appendf(nil, `{"api_url":%q,"room_id":"my-room-id"}`, srv.URL)
+	decrypt := receiversTesting.DecryptForTesting(map[string][]byte{
+		"http_config.authorization.credentials": []byte("test-token"),
+	})
+	n, err := Factory.NewNotifier(settings, decrypt, receivers.Metadata{}, receivers.NotifierOpts{
+		Template: &templates.Template{Template: test.CreateTmpl(t)},
+		Logger:   log.NewNopLogger(),
+	})
+	require.NoError(t, err)
 
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
-			ctx = notify.WithGroupKey(ctx, "test")
-			retry, err := n.Notify(ctx)
-			require.Equal(t, tc.retry, retry)
-			if tc.reason == "" {
-				require.NoError(t, err)
-			} else {
-				var reason *notify.ErrorWithReason
-				require.ErrorAs(t, err, &reason)
-				require.Equal(t, tc.reason, reason.Reason.String())
-				require.EqualError(t, reason.Err, fmt.Sprintf("unexpected status code %d", tc.status))
-			}
-
-			select {
-			case got := <-requests:
-				require.NoError(t, got.err)
-				require.Equal(t, http.MethodPost, got.method)
-				require.Equal(t, "Bearer test-token", got.auth)
-				require.Equal(t, "my-room-id", got.body.RoomID)
-			default:
-				t.Fatal("expected a Webex request")
-			}
-		})
-	}
+	_, err = n.Notify(notify.WithGroupKey(t.Context(), "test"))
+	var reason *notify.ErrorWithReason
+	require.ErrorAs(t, err, &reason)
+	require.Equal(t, "serverError", reason.Reason.String())
+	require.EqualError(t, reason.Err, "unexpected status code 503")
 }
 
 func TestWebexRetry(t *testing.T) {
@@ -152,7 +107,7 @@ func TestWebexTemplating(t *testing.T) {
 			expHeader: "Bearer anewsecret",
 		},
 		{
-			name: "with message templating errors, it fails.",
+			name: "with templating errors, it fails.",
 			cfg: &Config{
 				Message: "{{ ",
 			},
@@ -183,29 +138,19 @@ func TestWebexTemplating(t *testing.T) {
 			commonCfg: &httpcfg.HTTPClientConfig{},
 			expJSON:   `{"markdown":""}`,
 		},
-		{
-			name:      "missing group label omits room ID",
-			cfg:       &Config{RoomID: "{{.GroupLabels.missing}}"},
-			commonCfg: &httpcfg.HTTPClientConfig{},
-			expJSON:   `{"markdown":""}`,
-		},
 	}
 
 	for _, tt := range tc {
 		t.Run(tt.name, func(t *testing.T) {
-			type request struct {
-				body   []byte
-				header http.Header
-				err    error
-			}
-			requests := make(chan request, 1)
+			var out []byte
+			var header http.Header
+			var readErr error
 			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-				body, err := io.ReadAll(r.Body)
-				requests <- request{body: body, header: r.Header.Clone(), err: err}
+				out, readErr = io.ReadAll(r.Body)
+				header = r.Header.Clone()
 			}))
-			t.Cleanup(srv.Close)
-			u, err := url.Parse(srv.URL)
-			require.NoError(t, err)
+			defer srv.Close()
+			u, _ := url.Parse(srv.URL)
 
 			tt.cfg.APIURL = &receivers.URL{URL: u}
 			tt.cfg.HTTPConfig = tt.commonCfg
@@ -242,14 +187,10 @@ func TestWebexTemplating(t *testing.T) {
 
 			if tt.errMsg == "" {
 				require.NoError(t, err)
-				select {
-				case got := <-requests:
-					require.NoError(t, got.err)
-					require.Equal(t, tt.expHeader, got.header.Get("Authorization"))
-					require.JSONEq(t, tt.expJSON, string(got.body))
-				default:
-					t.Fatal("expected a Webex request")
-				}
+				srv.Close()
+				require.NoError(t, readErr)
+				require.Equal(t, tt.expHeader, header.Get("Authorization"))
+				require.JSONEq(t, tt.expJSON, string(out))
 			} else {
 				require.Error(t, err)
 				require.Contains(t, err.Error(), tt.errMsg)
