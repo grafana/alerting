@@ -73,13 +73,34 @@ func (c *TLSConfig) usingClientKey() bool {
 }
 
 func V0TLSConfigOption(propertyName string) schema.Field {
-	// Fields CA, Cert and Key are not allowed in V0 integrations. The restriction comes from Mimir
 	return schema.Field{
 		Label:        "TLS config",
 		Description:  "Configures the TLS settings.",
 		PropertyName: propertyName,
 		Element:      schema.ElementTypeSubform,
 		SubformOptions: []schema.Field{
+			{
+				Label:        "CA Certificate",
+				Description:  "Certificate in PEM format to use when verifying the server's certificate chain.",
+				Element:      schema.ElementTypeTextArea,
+				InputType:    schema.InputTypeText,
+				PropertyName: "ca",
+			},
+			{
+				Label:        "Client Certificate",
+				Description:  "Client certificate in PEM format to use when connecting to the server.",
+				Element:      schema.ElementTypeTextArea,
+				InputType:    schema.InputTypeText,
+				PropertyName: "cert",
+			},
+			{
+				Label:        "Client Key",
+				Description:  "Client key in PEM format to use when connecting to the server.",
+				Element:      schema.ElementTypeTextArea,
+				InputType:    schema.InputTypeText,
+				PropertyName: "key",
+				Secure:       true,
+			},
 			{
 				Label:        "Server name",
 				Description:  "ServerName extension to indicate the name of the server.",
