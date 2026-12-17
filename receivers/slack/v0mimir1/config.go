@@ -152,6 +152,7 @@ var Schema = schema.NewIntegrationSchemaVersion(schema.IntegrationSchemaVersion{
 			PropertyName: "api_url",
 			Secure:       true,
 			Required:     true,
+			Protected:    true,
 		},
 		{
 			Label:        "Channel",

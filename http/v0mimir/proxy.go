@@ -132,6 +132,7 @@ func V0ProxyConfigOptions() []schema.Field {
 			Element:      schema.ElementTypeInput,
 			InputType:    schema.InputTypeText,
 			PropertyName: "proxy_url",
+			Protected:    true,
 		},
 		{
 			Label:        "No Proxy",

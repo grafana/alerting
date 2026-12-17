@@ -130,6 +130,7 @@ var Schema = schema.NewIntegrationSchemaVersion(schema.IntegrationSchemaVersion{
 			PropertyName: "webhook_url",
 			Secure:       true,
 			Required:     true,
+			Protected:    true,
 		},
 		{
 			Label:        "Title",
