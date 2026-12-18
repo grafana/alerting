@@ -20,6 +20,8 @@ import (
 	"github.com/go-kit/log/level"
 
 	"github.com/prometheus/common/model"
+
+	"github.com/grafana/alerting/templates"
 )
 
 type AlertStateType string
@@ -102,6 +104,32 @@ func JoinURLPath(base, additionalPath string, logger log.Logger) string {
 	u.Path = path.Join(u.Path, additionalPath)
 
 	return u.String()
+}
+
+// RuleURL returns the URL a notification should link to as "the alert rule".
+// If every alert in the notification shares the same GeneratorURL (for Grafana-managed
+// alerts this is the alert rule's view page), that URL is returned. Otherwise, for example
+// when a group contains alerts from several rules, it falls back to the alert list page.
+func RuleURL(externalURL string, alerts templates.ExtendedAlerts, logger log.Logger) string {
+	if u := CommonGeneratorURL(alerts); u != "" {
+		return u
+	}
+	return JoinURLPath(externalURL, "/alerting/list", logger)
+}
+
+// CommonGeneratorURL returns the GeneratorURL shared by all alerts, or an empty string
+// if there are no alerts, the first alert has no GeneratorURL, or the URLs differ.
+func CommonGeneratorURL(alerts templates.ExtendedAlerts) string {
+	if len(alerts) == 0 || len(alerts[0].GeneratorURL) == 0 {
+		return ""
+	}
+	first := alerts[0].GeneratorURL
+	for _, a := range alerts[1:] {
+		if a.GeneratorURL != first {
+			return ""
+		}
+	}
+	return first
 }
 
 // GetBoundary is used for overriding the behaviour for tests

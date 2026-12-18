@@ -289,7 +289,7 @@ func (tn *Notifier) Notify(ctx context.Context, as ...*types.Alert) (bool, error
 		Actions: []AdaptiveCardActionItem{
 			AdaptiveCardOpenURLActionItem{
 				Title: "View URL",
-				URL:   receivers.JoinURLPath(tn.tmpl.ExternalURL.String(), "/alerting/list", l),
+				URL:   receivers.RuleURL(tn.tmpl.ExternalURL.String(), data.Alerts, l),
 			},
 		},
 	})
