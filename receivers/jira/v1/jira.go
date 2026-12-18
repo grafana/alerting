@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -425,6 +426,12 @@ func (n *Notifier) doAPIRequest(ctx context.Context, method, path string, reques
 		},
 	})
 	if err != nil {
+		// Validation runs only on 2xx responses. For any other status ask the retrier,
+		// so that 429 and 5xx are retried as in the v0mimir1 Jira integration.
+		var statusErr *receivers.WebhookStatusError
+		if errors.As(err, &statusErr) {
+			shouldRetry, _ = n.retrier.Check(statusErr.StatusCode, bytes.NewReader(statusErr.Body))
+		}
 		return nil, shouldRetry, err
 	}
 	return responseBody, false, nil
