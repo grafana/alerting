@@ -2,6 +2,7 @@
 
 ## Alerting
 
+- [FEATURE] Jira: add an optional `resolve_resolution` setting that sets the issue resolution when the resolve transition runs, so Jira records a resolved date.
 - [FEATURE] Add an opt-in Telegram setting to send a single screenshot and short message as a photo with caption.
 - [FEATURE] Telegram: allow configuring a custom Bot API base URL for local or proxied Telegram API servers.
 - [ENHANCEMENT] `TimedClient` records requests failed due to context cancellation with `status_code="canceled"` instead of `"error"`. Other request errors, including deadline exceeded, remain `"error"`.

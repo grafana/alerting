@@ -68,6 +68,17 @@ type issueTransitions struct {
 	Transitions []idNameValue `json:"transitions"`
 }
 
+// issueTransitionRequest is the body of a transition request. It does not reuse issueFields,
+// which always sends summary and description.
+type issueTransitionRequest struct {
+	Transition *idNameValue      `json:"transition"`
+	Fields     *transitionFields `json:"fields,omitempty"`
+}
+
+type transitionFields struct {
+	Resolution *idNameValue `json:"resolution,omitempty"`
+}
+
 // MarshalJSON merges the struct issueFields and issueFields.CustomField together.
 func (i issueFields) MarshalJSON() ([]byte, error) {
 	jsonFields := map[string]any{

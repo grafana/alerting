@@ -381,10 +381,15 @@ func (n *Notifier) transitionIssue(ctx context.Context, logger log.Logger, i *is
 		return shouldRetry, err
 	}
 
-	requestBody := issue{
+	requestBody := issueTransitionRequest{
 		Transition: &idNameValue{
 			ID: transitionID,
 		},
+	}
+	if !firing && n.conf.ResolveResolution != "" {
+		requestBody.Fields = &transitionFields{
+			Resolution: &idNameValue{Name: n.conf.ResolveResolution},
+		}
 	}
 
 	path := fmt.Sprintf("issue/%s/transitions", url.PathEscape(i.Key))

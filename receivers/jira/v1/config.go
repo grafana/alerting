@@ -36,6 +36,7 @@ type Config struct {
 
 	ReopenTransition  string         `json:"reopen_transition,omitempty" yaml:"reopen_transition,omitempty"`
 	ResolveTransition string         `json:"resolve_transition,omitempty" yaml:"resolve_transition,omitempty"`
+	ResolveResolution string         `json:"resolve_resolution,omitempty" yaml:"resolve_resolution,omitempty"`
 	WontFixResolution string         `json:"wont_fix_resolution,omitempty" yaml:"wont_fix_resolution,omitempty"`
 	ReopenDuration    model.Duration `json:"reopen_duration,omitempty" yaml:"reopen_duration,omitempty"`
 
@@ -223,6 +224,15 @@ var Schema = schema.NewIntegrationSchemaVersion(schema.IntegrationSchemaVersion{
 			InputType:    schema.InputTypeText,
 			Placeholder:  "",
 			PropertyName: "resolve_transition",
+			Required:     false,
+		},
+		{
+			Label:        "Resolve Resolution",
+			Description:  `Name of the resolution to set when the resolve transition runs, for example "Done". The Resolution field must be on the transition screen. If not set, the transition sets no resolution.`,
+			Element:      schema.ElementTypeInput,
+			InputType:    schema.InputTypeText,
+			Placeholder:  "",
+			PropertyName: "resolve_resolution",
 			Required:     false,
 		},
 		{
