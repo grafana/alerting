@@ -59,6 +59,9 @@ func (f ForkedSender) SendWebhook(ctx context.Context, l log.Logger, cmd *receiv
 			return err
 		}
 		if err = cmd.Validation(body, resp.StatusCode); err != nil {
+			if resp.StatusCode/100 != 2 {
+				err = receivers.NewWebhookError(resp.StatusCode, err)
+			}
 			return fmt.Errorf("webhook failed validation: %w", err)
 		}
 	}
@@ -67,5 +70,6 @@ func (f ForkedSender) SendWebhook(ctx context.Context, l log.Logger, cmd *receiv
 		return nil
 	}
 
-	return fmt.Errorf("webhook response status %v", resp.Status)
+	err = fmt.Errorf("webhook response status %v", resp.Status)
+	return receivers.NewWebhookError(resp.StatusCode, err)
 }

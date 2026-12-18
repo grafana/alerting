@@ -636,15 +636,23 @@ func sendSlackMessage(_ context.Context, req *http.Request, logger log.Logger) (
 	}()
 
 	if err := errorForStatusCode(logger, resp.StatusCode); err != nil {
-		return slackMessageResponse{}, err
+		return slackMessageResponse{}, receivers.NewWebhookError(resp.StatusCode, err)
 	}
 
-	content := resp.Header.Get("Content-Type")
-	if strings.HasPrefix(content, "application/json") {
-		return handleSlackMessageJSONResponse(resp, logger)
+	// Slack can include useful error details in a 4xx response.
+	var result slackMessageResponse
+	if strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+		result, err = handleSlackMessageJSONResponse(resp, logger)
+	} else {
+		err = handleSlackIncomingWebhookResponse(resp, logger)
 	}
-	// If the response is not JSON it could be the response to an incoming webhook
-	return slackMessageResponse{}, handleSlackIncomingWebhookResponse(resp, logger)
+	if resp.StatusCode/100 == 4 {
+		if err == nil {
+			err = fmt.Errorf("unexpected 4xx status code: %d", resp.StatusCode)
+		}
+		return slackMessageResponse{}, receivers.NewWebhookError(resp.StatusCode, err)
+	}
+	return result, err
 }
 
 func handleSlackIncomingWebhookResponse(resp *http.Response, logger log.Logger) error {
@@ -715,11 +723,28 @@ func handleSlackMessageJSONResponse(resp *http.Response, logger log.Logger) (sla
 
 	if !result.OK {
 		level.Error(logger).Log("msg", "The request was unsuccessful", "body", string(b), "err", result.Error)
-		return slackMessageResponse{}, fmt.Errorf("failed to send request: %s", result.Error)
+		err := fmt.Errorf("failed to send request: %s", result.Error)
+		if resp.StatusCode/100 == 2 {
+			err = notify.NewErrorWithReason(slackFailureReason(result.Error), err)
+		}
+		return slackMessageResponse{}, err
 	}
 
 	level.Debug(logger).Log("msg", "The request was successful")
 	return result.slackMessageResponse, nil
+}
+
+// Use the same reason mapping as HTTP failures, including when the linked
+// Alertmanager distinguishes authentication and rate limiting from other 4xx errors.
+func slackFailureReason(code string) notify.Reason {
+	switch code {
+	case "ratelimited":
+		return notify.GetFailureReasonFromStatusCode(http.StatusTooManyRequests)
+	case "invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive":
+		return notify.GetFailureReasonFromStatusCode(http.StatusUnauthorized)
+	default:
+		return notify.ClientErrorReason
+	}
 }
 
 func initFileUpload(_ context.Context, req *http.Request, logger log.Logger) (*FileUploadURLResponse, error) {
