@@ -597,16 +597,16 @@ func TestNotify_ExtraData(t *testing.T) {
 
 func TestShortenCaptionPreservesAlertDetails(t *testing.T) {
 	header := "Firing\n\nAlert: Service down\nValue: 0\n"
-	caption, mode := shortenCaption(header+strings.Repeat("x", 1024), "", nil)
+	caption, mode := shortenCaption(header+strings.Repeat("x", 1024), "")
 	assert.Contains(t, caption, "Alert: Service down\nValue: 0")
 	assert.Empty(t, mode)
 
 	formatted := `<b>Alert: Service down</b> <a href="https://example.com/` + strings.Repeat("x", 1024) + `">Details</a>`
-	caption, mode = shortenCaption(formatted, "HTML", nil)
+	caption, mode = shortenCaption(formatted, "HTML")
 	assert.Equal(t, formatted, caption)
 	assert.Equal(t, "HTML", mode)
 
-	caption, mode = shortenCaption("<b>Service &amp; health</b>"+strings.Repeat("x", 1024), "HTML", nil)
+	caption, mode = shortenCaption("<b>Service &amp; health</b>"+strings.Repeat("x", 1024), "HTML")
 	assert.Contains(t, caption, "Service & health")
 	assert.NotContains(t, caption, "<b>")
 	assert.Empty(t, mode)
@@ -632,7 +632,7 @@ func TestShortenCaptionCountsUnicodeCodePoints(t *testing.T) {
 	for _, prefix := range []string{"", "Screenshot 1 of 2\n"} {
 		for _, overflow := range []int{0, 1} {
 			input := prefix + strings.Repeat("🚨", limit-len(prefix)+overflow)
-			caption, mode := shortenCaption(input, "HTML", nil)
+			caption, mode := shortenCaption(input, "HTML")
 			assert.Len(t, []rune(caption), limit)
 			assert.True(t, strings.HasPrefix(caption, prefix))
 			if overflow == 0 {
@@ -712,7 +712,8 @@ func TestNotify_MarkdownCaptionUsesTelegramLengthValidation(t *testing.T) {
 				assert.True(t, strings.HasSuffix(second.URL, tc.secondCall))
 				if tc.secondCall == "/sendPhoto" {
 					assert.NotContains(t, second.Body, `name="parse_mode"`)
-					assert.Contains(t, second.Body, "alert1")
+					assert.Contains(t, second.Body, longLink[:1023]+"…")
+					assert.NotContains(t, second.Body, "alert1")
 				}
 			})
 		}
@@ -737,11 +738,13 @@ func TestNotify_MarkdownParseErrorRecoversPhotoAndGroupedText(t *testing.T) {
 		tmpl:   templates.ForTests(t),
 		images: images.NewFakeProviderWithFile(t, 1),
 		settings: Config{
-			BotToken:             "token",
-			ChatID:               "1234",
-			Message:              "*" + strings.Repeat("x", 1024),
-			ParseMode:            "MarkdownV2",
-			SendMessageAsCaption: true,
+			BotToken:              "token",
+			ChatID:                "1234",
+			Message:               `*Custom{{ range .Alerts }} {{ .Labels.alertname }}{{ end }}`,
+			ParseMode:             "MarkdownV2",
+			ProtectContent:        true,
+			DisableWebPagePreview: true,
+			SendMessageAsCaption:  true,
 		},
 	}
 	ctx := notify.WithGroupLabels(notify.WithGroupKey(context.Background(), "key"), model.LabelSet{})
@@ -756,11 +759,14 @@ func TestNotify_MarkdownParseErrorRecoversPhotoAndGroupedText(t *testing.T) {
 	photo := sender.Calls[1].Args[2].(*receivers.SendWebhookSettings)
 	assert.True(t, strings.HasSuffix(photo.URL, "/sendPhoto"))
 	assert.NotContains(t, photo.Body, `name="parse_mode"`)
-	assert.Contains(t, photo.Body, "photo-alert")
+	assert.Contains(t, photo.Body, "*Custom photo-alert")
+	assert.Contains(t, photo.Body, `name="protect_content"`)
+	assert.NotContains(t, photo.Body, `name="disable_web_page_preview"`)
 	fallback := sender.Calls[3].Args[2].(*receivers.SendWebhookSettings)
 	assert.True(t, strings.HasSuffix(fallback.URL, "/sendMessage"))
 	assert.NotContains(t, fallback.Body, `name="parse_mode"`)
 	assert.NotContains(t, fallback.Body, "photo-alert")
-	assert.Contains(t, fallback.Body, "text-alert-one")
-	assert.Contains(t, fallback.Body, "text-alert-two")
+	assert.Contains(t, fallback.Body, "*Custom text-alert-one text-alert-two")
+	assert.Contains(t, fallback.Body, `name="protect_content"`)
+	assert.Contains(t, fallback.Body, `name="disable_web_page_preview"`)
 }

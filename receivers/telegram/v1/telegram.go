@@ -130,14 +130,11 @@ func (tn *Notifier) notifyWithCaption(ctx context.Context, l log.Logger, alerts 
 		if len(attachments) > 1 {
 			msg.Text = fmt.Sprintf("Screenshot %d of %d\n%s", index+1, len(attachments), msg.Text)
 		}
-		if isMarkdown(msg.ParseMode) && len(msg.Text) <= 32768 {
-			err = tn.sendCaptionedPhoto(ctx, l, attachment.image, msg)
-			if isCaptionFormattingRejected(err) {
-				msg.Text, msg.ParseMode = shortenCaption(msg.Text, msg.ParseMode, captionAlerts)
-				err = tn.sendCaptionedPhoto(ctx, l, attachment.image, msg)
-			}
-		} else {
-			msg.Text, msg.ParseMode = shortenCaption(msg.Text, msg.ParseMode, captionAlerts)
+		msg.Text, msg.ParseMode = shortenCaption(msg.Text, msg.ParseMode)
+		err = tn.sendCaptionedPhoto(ctx, l, attachment.image, msg)
+		if msg.ParseMode != "" && isCaptionFormattingRejected(err) {
+			msg.Text, _ = receivers.TruncateInRunes(msg.Text, telegramMaxCaptionLenRunes)
+			msg.ParseMode = ""
 			err = tn.sendCaptionedPhoto(ctx, l, attachment.image, msg)
 		}
 		if err != nil {
@@ -177,10 +174,6 @@ func selectAlerts(ctx context.Context, alerts []*types.Alert, indices []int) (co
 	return context.WithValue(ctx, receivers.ExtraDataKey, selectedExtra), selected
 }
 
-func isMarkdown(parseMode telebot.ParseMode) bool {
-	return parseMode == telebot.ModeMarkdown || parseMode == telebot.ModeMarkdownV2
-}
-
 func telegramBadRequestDescription(err error) string {
 	var response *receivers.WebhookResponseError
 	if !errors.As(err, &response) || response.StatusCode != http.StatusBadRequest {
@@ -217,8 +210,9 @@ func (tn *Notifier) sendCaptionedPhoto(ctx context.Context, l log.Logger, image 
 }
 
 // Telegram measures the caption in Unicode code points after parsing entities.
-func shortenCaption(caption, parseMode string, alerts []*types.Alert) (string, string) {
-	if !isMarkdown(parseMode) && utf8.RuneCountInString(caption) <= telegramMaxCaptionLenRunes {
+func shortenCaption(caption string, parseMode telebot.ParseMode) (string, telebot.ParseMode) {
+	const maxRawBytes = 32768
+	if utf8.RuneCountInString(caption) <= telegramMaxCaptionLenRunes {
 		return caption, parseMode
 	}
 	switch parseMode {
@@ -234,35 +228,17 @@ func shortenCaption(caption, parseMode string, alerts []*types.Alert) (string, s
 				text.Write(tokens.Text())
 			}
 		}
-		if utf8.RuneCountInString(text.String()) <= telegramMaxCaptionLenRunes && len(caption) <= 32768 {
+		if utf8.RuneCountInString(text.String()) <= telegramMaxCaptionLenRunes && len(caption) <= maxRawBytes {
 			return caption, parseMode
 		}
 		caption = text.String()
 	case telebot.ModeMarkdown, telebot.ModeMarkdownV2:
-		var text strings.Builder
-		if prefix, _, ok := strings.Cut(caption, "\n"); ok && strings.HasPrefix(prefix, "Screenshot ") {
-			fmt.Fprintln(&text, prefix)
+		if len(caption) <= maxRawBytes {
+			return caption, parseMode
 		}
-		text.WriteString(plainAlertSummary(alerts))
-		caption = text.String()
 	}
 	caption, _ = receivers.TruncateInRunes(caption, telegramMaxCaptionLenRunes)
 	return caption, ""
-}
-
-func plainAlertSummary(alerts []*types.Alert) string {
-	var text strings.Builder
-	for _, alert := range alerts {
-		fmt.Fprintf(&text, "%s · %s\n", alert.Status(), alert.Name())
-		for _, detail := range []string{
-			string(alert.Annotations["summary"]), string(alert.Annotations["value"]), alert.GeneratorURL,
-		} {
-			if detail != "" {
-				fmt.Fprintln(&text, detail)
-			}
-		}
-	}
-	return text.String()
 }
 
 type telegramMessage struct {
@@ -301,7 +277,6 @@ func (tn *Notifier) sendAlertText(ctx context.Context, l log.Logger, alerts []*t
 	if msg.ParseMode == "" || !strings.Contains(telegramBadRequestDescription(err), "can't parse entities") {
 		return err
 	}
-	msg.Text, _ = receivers.TruncateInRunes(plainAlertSummary(alerts), telegramMaxMessageLenRunes)
 	msg.ParseMode = ""
 	return tn.sendTextMessage(ctx, l, msg)
 }
