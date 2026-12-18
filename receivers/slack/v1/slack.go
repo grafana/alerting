@@ -361,19 +361,24 @@ func (sn *Notifier) createSlackMessage(ctx context.Context, alerts []*types.Aler
 		fmt.Fprintf(&mentionsBuilder, "<!%s|%s>", mentionChannel, mentionChannel)
 	}
 
-	if len(sn.settings.MentionGroups) > 0 {
-		appendSpace()
-		for _, g := range sn.settings.MentionGroups {
-			fmt.Fprintf(&mentionsBuilder, "<!subteam^%s>", tmpl(g))
+	// A configured mention template can render to an empty value. Add
+	// separators only when a category actually has something to render.
+	appendMentions := func(mentions []string, format string) {
+		first := true
+		for _, mention := range mentions {
+			rendered := strings.TrimSpace(tmpl(mention))
+			if rendered == "" {
+				continue
+			}
+			if first {
+				appendSpace()
+				first = false
+			}
+			fmt.Fprintf(&mentionsBuilder, format, rendered)
 		}
 	}
-
-	if len(sn.settings.MentionUsers) > 0 {
-		appendSpace()
-		for _, u := range sn.settings.MentionUsers {
-			fmt.Fprintf(&mentionsBuilder, "<@%s>", tmpl(u))
-		}
-	}
+	appendMentions(sn.settings.MentionGroups, "<!subteam^%s>")
+	appendMentions(sn.settings.MentionUsers, "<@%s>")
 
 	if mentionsBuilder.Len() > 0 {
 		// Use markdown-formatted pretext for any mentions.
