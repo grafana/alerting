@@ -148,6 +148,38 @@ func TestBuildReceiverIntegrationsWithManifests(t *testing.T) {
 		require.Equal(t, expectedTypes, wrappedTypes, "wrap function should be called once per integration with its type")
 	})
 
+	t.Run("builds email v1 from minimal settings", func(t *testing.T) {
+		recCfg := models.ReceiverConfig{
+			Name: "test-receiver",
+			Integrations: []*models.IntegrationConfig{
+				{UID: "uid", Name: "test-email", Type: schema.EmailType, Version: schema.V1, Settings: json.RawMessage(`{"addresses":"alerts@example.com"}`)},
+			},
+		}
+		integrations, err := build(t, recCfg, noopWrapper)
+		require.NoError(t, err)
+		require.Len(t, integrations, 1)
+		require.Equal(t, "email[0]", integrations[0].String())
+
+		alert := newTestAlert(nil, time.Now(), time.Now())
+		ctx := notify.WithGroupKey(t.Context(), "test-email")
+		ok, err := integrations[0].Notify(ctx, &alert)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, []string{"alerts@example.com"}, emailService.EmailSync.To)
+	})
+
+	t.Run("rejects email v1 with only separators", func(t *testing.T) {
+		recCfg := models.ReceiverConfig{
+			Name: "test-receiver",
+			Integrations: []*models.IntegrationConfig{
+				{UID: "uid", Name: "test-email", Type: schema.EmailType, Version: schema.V1, Settings: json.RawMessage(`{"addresses":",;\n"}`)},
+			},
+		}
+		integrations, err := build(t, recCfg, noopWrapper)
+		require.EqualError(t, err, `failed to build notifier for "test-email" (UID: "uid"): could not find addresses in settings`)
+		require.Empty(t, integrations)
+	})
+
 	t.Run("should return error for unknown integration type", func(t *testing.T) {
 		recCfg := models.ReceiverConfig{
 			Name: "test-receiver",
