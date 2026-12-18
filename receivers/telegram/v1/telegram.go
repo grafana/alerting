@@ -209,14 +209,14 @@ func (tn *Notifier) sendCaptionedPhoto(ctx context.Context, l log.Logger, image 
 	return tn.ns.SendWebhook(ctx, l, cmd)
 }
 
-// Telegram measures the caption in Unicode code points after parsing entities.
+// Count visible HTML text after parsing entities. For Markdown, use the
+// raw length and disable formatting if truncation could split an entity.
 func shortenCaption(caption string, parseMode telebot.ParseMode) (string, telebot.ParseMode) {
 	const maxRawBytes = 32768
 	if utf8.RuneCountInString(caption) <= telegramMaxCaptionLenRunes {
 		return caption, parseMode
 	}
-	switch parseMode {
-	case telebot.ModeHTML:
+	if parseMode == telebot.ModeHTML {
 		var text strings.Builder
 		tokens := html.NewTokenizer(strings.NewReader(caption))
 		for {
@@ -232,10 +232,6 @@ func shortenCaption(caption string, parseMode telebot.ParseMode) (string, telebo
 			return caption, parseMode
 		}
 		caption = text.String()
-	case telebot.ModeMarkdown, telebot.ModeMarkdownV2:
-		if len(caption) <= maxRawBytes {
-			return caption, parseMode
-		}
 	}
 	caption, _ = receivers.TruncateInRunes(caption, telegramMaxCaptionLenRunes)
 	return caption, ""
