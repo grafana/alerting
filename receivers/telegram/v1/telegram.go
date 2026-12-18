@@ -17,6 +17,7 @@ import (
 	"github.com/prometheus/alertmanager/notify"
 	"github.com/prometheus/alertmanager/types"
 	"golang.org/x/net/html"
+	"gopkg.in/telebot.v3"
 
 	"github.com/grafana/alerting/images"
 	"github.com/grafana/alerting/receivers"
@@ -190,8 +191,8 @@ func selectAlerts(ctx context.Context, alerts []*types.Alert, indices []int) (co
 	return context.WithValue(ctx, receivers.ExtraDataKey, selectedExtra), selected
 }
 
-func isMarkdown(parseMode string) bool {
-	return parseMode == "Markdown" || parseMode == "MarkdownV2"
+func isMarkdown(parseMode telebot.ParseMode) bool {
+	return parseMode == telebot.ModeMarkdown || parseMode == telebot.ModeMarkdownV2
 }
 
 func telegramBadRequestDescription(err error) string {
@@ -246,7 +247,7 @@ func shortenCaption(caption, parseMode string, alerts []*types.Alert) (string, s
 		return caption, parseMode
 	}
 	switch parseMode {
-	case "HTML":
+	case telebot.ModeHTML:
 		var text strings.Builder
 		tokens := html.NewTokenizer(strings.NewReader(caption))
 		for {
@@ -262,7 +263,7 @@ func shortenCaption(caption, parseMode string, alerts []*types.Alert) (string, s
 			return caption, parseMode
 		}
 		caption = text.String()
-	case "Markdown", "MarkdownV2":
+	case telebot.ModeMarkdown, telebot.ModeMarkdownV2:
 		var text strings.Builder
 		if prefix, _, ok := strings.Cut(caption, "\n"); ok && strings.HasPrefix(prefix, "Screenshot ") {
 			fmt.Fprintln(&text, prefix)
