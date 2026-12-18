@@ -3,7 +3,9 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -1188,6 +1190,65 @@ func TestNotify(t *testing.T) {
 			require.Len(t, mock.Calls, 1)
 		})
 
+	})
+}
+
+func TestNotify_RetryOnStatusCode(t *testing.T) {
+	ctx := notify.WithGroupKey(context.Background(), "test_group")
+	tmpl := templates.ForTests(t)
+	baseURL := "https://jira.example.com/2"
+	u, _ := url.Parse(baseURL)
+	cfg := Config{URL: u, Summary: "sum", Description: "desc", User: "test", Password: "test"}
+	alert := &types.Alert{
+		Alert: model.Alert{
+			Labels:   model.LabelSet{"alertname": "TestAlert"},
+			StartsAt: time.Now(),
+		},
+	}
+
+	cases := []struct {
+		code  int
+		retry bool
+	}{
+		{http.StatusTooManyRequests, true},
+		{http.StatusInternalServerError, true},
+		{http.StatusBadGateway, true},
+		{http.StatusServiceUnavailable, true},
+		{http.StatusBadRequest, false},
+		{http.StatusUnauthorized, false},
+		{http.StatusNotFound, false},
+	}
+	for _, failingPath := range []string{"/search", "/issue"} {
+		for _, tc := range cases {
+			t.Run(fmt.Sprintf("%s returns %d", failingPath, tc.code), func(t *testing.T) {
+				mock := receivers.NewMockWebhookSender()
+				mock.SendWebhookFunc = func(_ context.Context, cmd *receivers.SendWebhookSettings) error {
+					if cmd.URL == baseURL+failingPath {
+						return &receivers.WebhookStatusError{StatusCode: tc.code, Status: http.StatusText(tc.code), Body: []byte("error")}
+					}
+					if cmd.URL == baseURL+"/search" {
+						return cmd.Validation(mustMarshal(issueSearchResultV2{}), http.StatusOK)
+					}
+					return cmd.Validation(nil, http.StatusCreated)
+				}
+
+				n := New(cfg, receivers.Metadata{}, tmpl, mock, log.NewNopLogger())
+				retry, err := n.Notify(ctx, alert)
+				require.Error(t, err)
+				require.Equal(t, tc.retry, retry)
+			})
+		}
+	}
+
+	t.Run("a transport error is not retried", func(t *testing.T) {
+		mock := receivers.NewMockWebhookSender()
+		mock.SendWebhookFunc = func(context.Context, *receivers.SendWebhookSettings) error {
+			return errors.New("connection refused")
+		}
+		n := New(cfg, receivers.Metadata{}, tmpl, mock, log.NewNopLogger())
+		retry, err := n.Notify(ctx, alert)
+		require.Error(t, err)
+		require.False(t, retry)
 	})
 }
 
