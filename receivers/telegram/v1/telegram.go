@@ -65,23 +65,11 @@ func (tn *Notifier) Notify(ctx context.Context, as ...*types.Alert) (bool, error
 		return tn.notifyWithCaption(ctx, l, as)
 	}
 
-	// Create the cmd for sendMessage
-	cmd, err := tn.newWebhookSyncCmd("sendMessage", func(w *multipart.Writer) error {
-		msg, err := tn.buildTelegramMessage(ctx, as, l, telegramMaxMessageLenRunes)
-		if err != nil {
-			return fmt.Errorf("failed to build message: %w", err)
-		}
-		for k, v := range msg {
-			if err := w.WriteField(k, v); err != nil {
-				return fmt.Errorf("failed to create form field: %w", err)
-			}
-		}
-		return nil
-	})
+	msg, err := tn.buildTelegramMessage(ctx, as, l, telegramMaxMessageLenRunes)
 	if err != nil {
-		return false, fmt.Errorf("failed to create telegram message: %w", err)
+		return false, fmt.Errorf("failed to build message: %w", err)
 	}
-	if err := tn.ns.SendWebhook(ctx, l, cmd); err != nil {
+	if err := tn.sendTextMessage(ctx, l, msg); err != nil {
 		return false, fmt.Errorf("failed to send telegram message: %w", err)
 	}
 
@@ -91,7 +79,7 @@ func (tn *Notifier) Notify(ctx context.Context, as ...*types.Alert) (bool, error
 		if _, ok := uploadedImages[image.ID]; ok && image.ID != "" { // Do not deduplicate if ID is not specified.
 			return nil
 		}
-		cmd, err = tn.newWebhookSyncCmd("sendPhoto", func(w *multipart.Writer) error {
+		cmd, err := tn.newWebhookSyncCmd("sendPhoto", func(w *multipart.Writer) error {
 			return tn.writeTelegramImage(ctx, w, image)
 		})
 		if err != nil {
@@ -139,20 +127,18 @@ func (tn *Notifier) notifyWithCaption(ctx context.Context, l log.Logger, alerts 
 		if err != nil {
 			return false, err
 		}
-		caption := msg["text"]
 		if len(attachments) > 1 {
-			caption = fmt.Sprintf("Screenshot %d of %d\n%s", index+1, len(attachments), caption)
+			msg.Text = fmt.Sprintf("Screenshot %d of %d\n%s", index+1, len(attachments), msg.Text)
 		}
-		parseMode := msg["parse_mode"]
-		if isMarkdown(parseMode) && len(caption) <= 32768 {
-			err = tn.sendCaptionedPhoto(ctx, l, attachment.image, caption, parseMode, msg["protect_content"])
+		if isMarkdown(msg.ParseMode) && len(msg.Text) <= 32768 {
+			err = tn.sendCaptionedPhoto(ctx, l, attachment.image, msg)
 			if isCaptionFormattingRejected(err) {
-				caption, parseMode = shortenCaption(caption, parseMode, captionAlerts)
-				err = tn.sendCaptionedPhoto(ctx, l, attachment.image, caption, parseMode, msg["protect_content"])
+				msg.Text, msg.ParseMode = shortenCaption(msg.Text, msg.ParseMode, captionAlerts)
+				err = tn.sendCaptionedPhoto(ctx, l, attachment.image, msg)
 			}
 		} else {
-			caption, parseMode = shortenCaption(caption, parseMode, captionAlerts)
-			err = tn.sendCaptionedPhoto(ctx, l, attachment.image, caption, parseMode, msg["protect_content"])
+			msg.Text, msg.ParseMode = shortenCaption(msg.Text, msg.ParseMode, captionAlerts)
+			err = tn.sendCaptionedPhoto(ctx, l, attachment.image, msg)
 		}
 		if err != nil {
 			_ = level.Warn(l).Log("msg", "Telegram photo failed; sending alert text", "error", err)
@@ -214,26 +200,15 @@ func isCaptionFormattingRejected(err error) bool {
 	return strings.Contains(description, "caption is too long") || strings.Contains(description, "can't parse entities")
 }
 
-func (tn *Notifier) sendCaptionedPhoto(ctx context.Context, l log.Logger, image images.Image, caption, parseMode, protectContent string) error {
-	if strings.TrimSpace(caption) == "" {
-		caption = "Grafana alert"
+func (tn *Notifier) sendCaptionedPhoto(ctx context.Context, l log.Logger, image images.Image, msg telegramMessage) error {
+	if strings.TrimSpace(msg.Text) == "" {
+		msg.Text = "Grafana alert"
 	}
 	cmd, err := tn.newWebhookSyncCmd("sendPhoto", func(w *multipart.Writer) error {
 		if err := tn.writeTelegramImage(ctx, w, image); err != nil {
 			return err
 		}
-		if err := w.WriteField("caption", caption); err != nil {
-			return err
-		}
-		if parseMode != "" {
-			if err := w.WriteField("parse_mode", parseMode); err != nil {
-				return err
-			}
-		}
-		if protectContent != "" {
-			return w.WriteField("protect_content", protectContent)
-		}
-		return nil
+		return msg.writeFields(w, "caption")
 	})
 	if err != nil {
 		return err
@@ -290,28 +265,50 @@ func plainAlertSummary(alerts []*types.Alert) string {
 	return text.String()
 }
 
+type telegramMessage struct {
+	Text                  string
+	ParseMode             telebot.ParseMode
+	DisableWebPagePreview bool
+	ProtectContent        bool
+}
+
+func (msg telegramMessage) writeFields(w *multipart.Writer, field string) error {
+	if err := w.WriteField(field, msg.Text); err != nil {
+		return err
+	}
+	if msg.ParseMode != "" {
+		if err := w.WriteField("parse_mode", msg.ParseMode); err != nil {
+			return err
+		}
+	}
+	if field == "text" && msg.DisableWebPagePreview {
+		if err := w.WriteField("disable_web_page_preview", "true"); err != nil {
+			return err
+		}
+	}
+	if msg.ProtectContent {
+		return w.WriteField("protect_content", "true")
+	}
+	return nil
+}
+
 func (tn *Notifier) sendAlertText(ctx context.Context, l log.Logger, alerts []*types.Alert) error {
 	msg, err := tn.buildTelegramMessage(ctx, alerts, l, telegramMaxMessageLenRunes)
 	if err != nil {
 		return err
 	}
 	err = tn.sendTextMessage(ctx, l, msg)
-	if msg["parse_mode"] == "" || !strings.Contains(telegramBadRequestDescription(err), "can't parse entities") {
+	if msg.ParseMode == "" || !strings.Contains(telegramBadRequestDescription(err), "can't parse entities") {
 		return err
 	}
-	msg["text"], _ = receivers.TruncateInRunes(plainAlertSummary(alerts), telegramMaxMessageLenRunes)
-	delete(msg, "parse_mode")
+	msg.Text, _ = receivers.TruncateInRunes(plainAlertSummary(alerts), telegramMaxMessageLenRunes)
+	msg.ParseMode = ""
 	return tn.sendTextMessage(ctx, l, msg)
 }
 
-func (tn *Notifier) sendTextMessage(ctx context.Context, l log.Logger, msg map[string]string) error {
+func (tn *Notifier) sendTextMessage(ctx context.Context, l log.Logger, msg telegramMessage) error {
 	cmd, err := tn.newWebhookSyncCmd("sendMessage", func(w *multipart.Writer) error {
-		for key, value := range msg {
-			if err := w.WriteField(key, value); err != nil {
-				return err
-			}
-		}
-		return nil
+		return msg.writeFields(w, "text")
 	})
 	if err != nil {
 		return err
@@ -334,7 +331,7 @@ func (tn *Notifier) writeTelegramImage(ctx context.Context, w *multipart.Writer,
 	return nil
 }
 
-func (tn *Notifier) buildTelegramMessage(ctx context.Context, as []*types.Alert, l log.Logger, maxRunes int) (map[string]string, error) {
+func (tn *Notifier) buildTelegramMessage(ctx context.Context, as []*types.Alert, l log.Logger, maxRunes int) (telegramMessage, error) {
 	var tmplErr error
 	defer func() {
 		if tmplErr != nil {
@@ -354,23 +351,17 @@ func (tn *Notifier) buildTelegramMessage(ctx context.Context, as []*types.Alert,
 	if truncated {
 		key, err := notify.ExtractGroupKey(ctx)
 		if err != nil {
-			return nil, err
+			return telegramMessage{}, err
 		}
 		level.Warn(l).Log("msg", "Truncated message", "alert", key, "max_runes", telegramMaxMessageLenRunes)
 	}
 
-	m := make(map[string]string)
-	m["text"] = messageText
-	if tn.settings.ParseMode != "" {
-		m["parse_mode"] = tn.settings.ParseMode
-	}
-	if tn.settings.DisableWebPagePreview {
-		m["disable_web_page_preview"] = "true"
-	}
-	if tn.settings.ProtectContent {
-		m["protect_content"] = "true"
-	}
-	return m, nil
+	return telegramMessage{
+		Text:                  messageText,
+		ParseMode:             tn.settings.ParseMode,
+		DisableWebPagePreview: tn.settings.DisableWebPagePreview,
+		ProtectContent:        tn.settings.ProtectContent,
+	}, nil
 }
 
 func (tn *Notifier) newWebhookSyncCmd(action string, fn func(writer *multipart.Writer) error) (*receivers.SendWebhookSettings, error) {
