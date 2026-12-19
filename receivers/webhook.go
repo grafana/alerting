@@ -3,6 +3,7 @@ package receivers
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 
 	"github.com/go-kit/log"
 )
@@ -25,4 +26,15 @@ type SendWebhookSettings struct {
 
 type WebhookSender interface {
 	SendWebhook(ctx context.Context, l log.Logger, cmd *SendWebhookSettings) error
+}
+
+// WebhookResponseError reports an unsuccessful HTTP response from a webhook.
+type WebhookResponseError struct {
+	StatusCode int
+	Status     string
+	Body       string
+}
+
+func (e *WebhookResponseError) Error() string {
+	return fmt.Sprintf("webhook response status %v: %s", e.Status, e.Body)
 }
