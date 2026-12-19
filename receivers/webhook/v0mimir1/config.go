@@ -133,6 +133,7 @@ var Schema = schema.NewIntegrationSchemaVersion(schema.IntegrationSchemaVersion{
 			PropertyName: "url",
 			Secure:       true,
 			Required:     true,
+			Protected:    true,
 		},
 		{
 			Label:          "Max alerts",

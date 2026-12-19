@@ -42,7 +42,7 @@ func GetFullValidConfig() Config {
 	cfg.HTML = "<h1>Test</h1>"
 	cfg.Text = "Test"
 	cfg.RequireTLS = &requireTLS
-	cfg.TLSConfig = httpcfg.TLSConfig{
+	cfg.TLSConfig = &httpcfg.TLSConfig{
 		InsecureSkipVerify: true,
 		ServerName:         "smtp.example.com",
 	}

@@ -158,6 +158,7 @@ var Schema = schema.NewIntegrationSchemaVersion(schema.IntegrationSchemaVersion{
 			Element:      schema.ElementTypeInput,
 			InputType:    schema.InputTypeText,
 			PropertyName: "api_url",
+			Protected:    true,
 		},
 		{
 			Label:        "Bot token",
