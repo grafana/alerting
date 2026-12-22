@@ -186,6 +186,7 @@ var Schema = schema.NewIntegrationSchemaVersion(schema.IntegrationSchemaVersion{
 			InputType:    schema.InputTypeText,
 			PropertyName: "api_url",
 			Required:     true,
+			Protected:    true,
 		},
 		{
 			Label:        "API type",
