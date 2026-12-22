@@ -675,9 +675,17 @@ func TestNotify_TruncatesOversizedMarkdownBeforeSending(t *testing.T) {
 	}
 }
 
-func TestNotify_MarkdownCaptionRetries(t *testing.T) {
-	caption := "*Custom alert*"
-	for _, mode := range []string{"Markdown", "MarkdownV2"} {
+func TestNotify_CaptionRetries(t *testing.T) {
+	longLink := `<a href="https://example.com/` + strings.Repeat("x", 1024) + `">Details</a>`
+	details := strings.Repeat("🚨", 1024-len("Details & CPU high "))
+	for _, input := range []struct {
+		name, mode, caption, retry string
+	}{
+		{"Markdown", "Markdown", "*Custom alert*", "*Custom alert*"},
+		{"MarkdownV2", "MarkdownV2", "*Custom alert*", "*Custom alert*"},
+		{"short HTML", "HTML", "<b>CPU &amp; memory</b>", "CPU & memory"},
+		{"long HTML link", "HTML", longLink + " &amp; <b>CPU high</b> " + details, "Details & CPU high " + details},
+	} {
 		for _, tc := range []struct {
 			name       string
 			err        error
@@ -705,7 +713,7 @@ func TestNotify_MarkdownCaptionRetries(t *testing.T) {
 				secondCall: "/sendMessage",
 			},
 		} {
-			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+			t.Run(input.name+"/"+tc.name, func(t *testing.T) {
 				sender := receivers.NewMockWebhookSender()
 				sender.SendWebhookFunc = func(_ context.Context, cmd *receivers.SendWebhookSettings) error {
 					if strings.Contains(cmd.Body, `name="parse_mode"`) && strings.HasSuffix(cmd.URL, "/sendPhoto") {
@@ -718,7 +726,7 @@ func TestNotify_MarkdownCaptionRetries(t *testing.T) {
 					ns:       sender,
 					tmpl:     templates.ForTests(t),
 					images:   images.NewFakeProviderWithFile(t, 1),
-					settings: Config{BotToken: "token", ChatID: "1234", Message: caption, ParseMode: mode, SendMessageAsCaption: true},
+					settings: Config{BotToken: "token", ChatID: "1234", Message: input.caption, ParseMode: input.mode, SendMessageAsCaption: true},
 				}
 				ctx := notify.WithGroupLabels(notify.WithGroupKey(context.Background(), "key"), model.LabelSet{})
 				ok, err := n.Notify(ctx, &types.Alert{Alert: model.Alert{
@@ -730,8 +738,8 @@ func TestNotify_MarkdownCaptionRetries(t *testing.T) {
 				require.NotEmpty(t, sender.Calls)
 				first := sender.Calls[0].Args[2].(*receivers.SendWebhookSettings)
 				assert.True(t, strings.HasSuffix(first.URL, "/sendPhoto"))
-				assert.Contains(t, first.Body, caption)
-				assert.Contains(t, first.Body, `name="parse_mode"`+"\r\n\r\n"+mode)
+				assert.Contains(t, first.Body, input.caption)
+				assert.Contains(t, first.Body, `name="parse_mode"`+"\r\n\r\n"+input.mode)
 				if tc.secondCall == "" {
 					require.Len(t, sender.Calls, 1)
 					return
@@ -741,7 +749,7 @@ func TestNotify_MarkdownCaptionRetries(t *testing.T) {
 				assert.True(t, strings.HasSuffix(second.URL, tc.secondCall))
 				if tc.secondCall == "/sendPhoto" {
 					assert.NotContains(t, second.Body, `name="parse_mode"`)
-					assert.Contains(t, second.Body, caption)
+					assert.Contains(t, second.Body, `name="caption"`+"\r\n\r\n"+input.retry+"\r\n")
 					assert.NotContains(t, second.Body, "alert1")
 				}
 			})

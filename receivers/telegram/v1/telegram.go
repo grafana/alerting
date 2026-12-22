@@ -133,6 +133,9 @@ func (tn *Notifier) notifyWithCaption(ctx context.Context, l log.Logger, alerts 
 		msg.Text, msg.ParseMode = shortenCaption(msg.Text, msg.ParseMode)
 		err = tn.sendCaptionedPhoto(ctx, l, attachment.image, msg)
 		if msg.ParseMode != "" && isCaptionFormattingRejected(err) {
+			if msg.ParseMode == telebot.ModeHTML {
+				msg.Text = htmlCaptionText(msg.Text)
+			}
 			msg.Text, _ = receivers.TruncateInRunes(msg.Text, telegramMaxCaptionLenRunes)
 			msg.ParseMode = ""
 			err = tn.sendCaptionedPhoto(ctx, l, attachment.image, msg)
@@ -217,24 +220,27 @@ func shortenCaption(caption string, parseMode telebot.ParseMode) (string, telebo
 		return caption, parseMode
 	}
 	if parseMode == telebot.ModeHTML {
-		var text strings.Builder
-		tokens := html.NewTokenizer(strings.NewReader(caption))
-		for {
-			token := tokens.Next()
-			if token == html.ErrorToken {
-				break
-			}
-			if token == html.TextToken {
-				text.Write(tokens.Text())
-			}
-		}
-		if utf8.RuneCountInString(text.String()) <= telegramMaxCaptionLenRunes && len(caption) <= maxRawBytes {
+		text := htmlCaptionText(caption)
+		if utf8.RuneCountInString(text) <= telegramMaxCaptionLenRunes && len(caption) <= maxRawBytes {
 			return caption, parseMode
 		}
-		caption = text.String()
+		caption = text
 	}
 	caption, _ = receivers.TruncateInRunes(caption, telegramMaxCaptionLenRunes)
 	return caption, ""
+}
+
+func htmlCaptionText(caption string) string {
+	var text strings.Builder
+	tokens := html.NewTokenizer(strings.NewReader(caption))
+	for {
+		switch tokens.Next() {
+		case html.ErrorToken:
+			return text.String()
+		case html.TextToken:
+			text.Write(tokens.Text())
+		}
+	}
 }
 
 type telegramMessage struct {
