@@ -107,7 +107,7 @@ func TestWebexTemplating(t *testing.T) {
 			expHeader: "Bearer anewsecret",
 		},
 		{
-			name: "with templating errors, it fails.",
+			name: "with message templating errors, it fails.",
 			cfg: &Config{
 				Message: "{{ ",
 			},

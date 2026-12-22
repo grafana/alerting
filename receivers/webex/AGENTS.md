@@ -13,3 +13,7 @@
   `clientError` for all 4xx responses, including 401, 403, and 429.
 - Tests use the local configuration and logger and `t.Context()`.
   Fork configuration comparisons are in `definition/compat`.
+- In `TestWebexTemplating`, the HTTP handler captures the body, read error,
+  and headers. The test closes the server to wait for the handler before it
+  reads those values. This keeps the fatal assertion on the test goroutine
+  instead of the handler goroutine used in upstream `v0.34.1`.
