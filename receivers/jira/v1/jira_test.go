@@ -1240,6 +1240,54 @@ func TestNotify_RetryOnStatusCode(t *testing.T) {
 		}
 	}
 
+	t.Run("transition after a successful update", func(t *testing.T) {
+		cfg := cfg
+		cfg.ResolveTransition = "Done"
+		resolved := &types.Alert{
+			Alert: model.Alert{
+				Labels:   model.LabelSet{"alertname": "TestAlert"},
+				StartsAt: time.Now().Add(-time.Hour),
+				EndsAt:   time.Now().Add(-time.Minute),
+			},
+		}
+		open := issue{Key: "OPS-1", Fields: &issueFields{Status: &issueStatus{StatusCategory: keyValue{Key: "indeterminate"}}}}
+		transitionsURL := baseURL + "/issue/OPS-1/transitions"
+
+		for _, tc := range []struct {
+			code  int
+			retry bool
+		}{
+			{http.StatusTooManyRequests, true},
+			{http.StatusServiceUnavailable, true},
+			{http.StatusBadRequest, false},
+		} {
+			t.Run(fmt.Sprintf("POST returns %d", tc.code), func(t *testing.T) {
+				transitionPosted := false
+				mock := receivers.NewMockWebhookSender()
+				mock.SendWebhookFunc = func(_ context.Context, cmd *receivers.SendWebhookSettings) error {
+					switch {
+					case cmd.URL == baseURL+"/search":
+						return cmd.Validation(mustMarshal(issueSearchResultV2{Issues: []issue{open}}), http.StatusOK)
+					case cmd.URL == baseURL+"/issue/OPS-1" && cmd.HTTPMethod == http.MethodPut:
+						return cmd.Validation(nil, http.StatusNoContent)
+					case cmd.URL == transitionsURL && cmd.HTTPMethod == http.MethodGet:
+						return cmd.Validation(mustMarshal(issueTransitions{Transitions: []idNameValue{{ID: "31", Name: "Done"}}}), http.StatusOK)
+					case cmd.URL == transitionsURL && cmd.HTTPMethod == http.MethodPost:
+						transitionPosted = true
+						return &receivers.WebhookStatusError{StatusCode: tc.code, Status: http.StatusText(tc.code), Body: []byte("error")}
+					}
+					return fmt.Errorf("unexpected request %s %s", cmd.HTTPMethod, cmd.URL)
+				}
+
+				n := New(cfg, receivers.Metadata{}, tmpl, mock, log.NewNopLogger())
+				retry, err := n.Notify(ctx, resolved)
+				require.Error(t, err)
+				require.True(t, transitionPosted)
+				require.Equal(t, tc.retry, retry)
+			})
+		}
+	})
+
 	t.Run("a transport error is not retried", func(t *testing.T) {
 		mock := receivers.NewMockWebhookSender()
 		mock.SendWebhookFunc = func(context.Context, *receivers.SendWebhookSettings) error {
