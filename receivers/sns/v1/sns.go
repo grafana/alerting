@@ -91,10 +91,11 @@ func (s *Notifier) createSNSClient(tmpl func(string) string) (*sns.SNS, error) {
 	if s.settings.Sigv4.AccessKey != "" && s.settings.Sigv4.SecretKey != "" {
 		creds = credentials.NewStaticCredentials(s.settings.Sigv4.AccessKey, s.settings.Sigv4.SecretKey, "")
 	}
+	// Do not set the API URL on the session: credential providers (STS, web identity)
+	// read their endpoint from it. The API URL is set on the SNS client only.
 	sess, err := session.NewSessionWithOptions(session.Options{
 		Config: aws.Config{
-			Region:   aws.String(s.settings.Sigv4.Region),
-			Endpoint: aws.String(tmpl(s.settings.APIUrl)),
+			Region: aws.String(s.settings.Sigv4.Region),
 		},
 		Profile: s.settings.Sigv4.Profile,
 	})
