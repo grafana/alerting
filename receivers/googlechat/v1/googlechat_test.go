@@ -17,6 +17,7 @@ import (
 	"github.com/go-kit/log"
 
 	"github.com/grafana/alerting/images"
+	"github.com/grafana/alerting/models"
 	"github.com/grafana/alerting/receivers"
 	"github.com/grafana/alerting/templates"
 )
@@ -605,6 +606,65 @@ func TestNotify(t *testing.T) {
 			require.JSONEq(t, string(expBody), webhookSender.Webhook.Body)
 			// Google Chat renders previewText as message text above the card, duplicating the title.
 			require.NotContains(t, webhookSender.Webhook.Body, "previewText")
+		})
+	}
+}
+
+func TestNotify_AlertListOrgID(t *testing.T) {
+	const base = "https://example.org/grafana"
+	const list = base + "/alerting/list"
+	for _, tc := range []struct {
+		name     string
+		external string
+		orgs     []string
+		want     string
+	}{
+		{"one alert", base, []string{"42"}, list + "?orgId=42"},
+		{"same organization", base + "?view=all#top", []string{"42", "42"}, list + "?orgId=42&view=all#top"},
+		{"replace existing ID", base + "?orgId=1", []string{"42"}, list + "?orgId=42"},
+		{"no organization", base, []string{""}, list},
+		{"different organization on second alert", base, []string{"42", "7"}, list + "?orgId=42"},
+		{"no organization on second alert", base, []string{"42", ""}, list + "?orgId=42"},
+		{"no organization on first alert", base + "?orgId=1", []string{"", "42"}, list + "?orgId=1"},
+		{"zero organization", base, []string{"0"}, list + "?orgId=0"},
+		{"invalid organization", base, []string{"invalid"}, list},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpl := templates.ForTests(t)
+			u, err := url.Parse(tc.external)
+			require.NoError(t, err)
+			tmpl.ExternalURL = u
+			sender := receivers.MockNotificationService()
+			cfg := Config{Title: "Test", URL: "https://example.org/notify"}
+			n := New(cfg, receivers.Metadata{}, tmpl, sender, &images.UnavailableProvider{}, log.NewNopLogger(), "1.0.0")
+
+			alerts := make([]*types.Alert, 0, len(tc.orgs))
+			for _, id := range tc.orgs {
+				annotations := model.LabelSet{}
+				if id != "" {
+					annotations[models.OrgIDAnnotation] = model.LabelValue(id)
+				}
+				alerts = append(alerts, &types.Alert{Alert: model.Alert{Annotations: annotations}})
+			}
+
+			ctx := notify.WithGroupKey(context.Background(), "alertname")
+			ok, err := n.Notify(ctx, alerts...)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, tc.external, tmpl.ExternalURL.String())
+
+			var payload struct {
+				Cards []struct {
+					Sections []struct{ Widgets []buttonWidget }
+				}
+			}
+			require.NoError(t, json.Unmarshal([]byte(sender.Webhook.Body), &payload))
+			require.Len(t, payload.Cards, 1)
+			require.Len(t, payload.Cards[0].Sections, 1)
+			require.NotEmpty(t, payload.Cards[0].Sections[0].Widgets)
+			buttons := payload.Cards[0].Sections[0].Widgets[0].Buttons
+			require.Len(t, buttons, 1)
+			require.Equal(t, tc.want, buttons[0].TextButton.OnClick.OpenLink.URL)
 		})
 	}
 }
