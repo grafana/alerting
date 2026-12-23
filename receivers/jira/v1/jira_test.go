@@ -578,7 +578,17 @@ func TestGetSearchJql(t *testing.T) {
 				WontFixResolution: "won't fix",
 			},
 			firing:      true,
-			expectedJql: `resolution != "won't fix" and statusCategory != Done and labels = "ALERT{group1}" and project="TEST" order by status ASC,resolutiondate DESC`,
+			expectedJql: `(resolution is EMPTY or resolution != "won't fix") and statusCategory != Done and labels = "ALERT{group1}" and project="TEST" order by status ASC,resolutiondate DESC`,
+		},
+		{
+			name: "firing and configuration with wont-fix resolution and reopen transition",
+			conf: Config{
+				Project:           "TEST",
+				WontFixResolution: "won't fix",
+				ReopenTransition:  "test",
+			},
+			firing:      true,
+			expectedJql: `(resolution is EMPTY or resolution != "won't fix") and labels = "ALERT{group1}" and project="TEST" order by status ASC,resolutiondate DESC`,
 		},
 		{
 			name: "firing and reopen transition is set",
@@ -622,7 +632,7 @@ func TestGetSearchJql(t *testing.T) {
 				WontFixResolution: "won't fix",
 			},
 			firing:      false,
-			expectedJql: `resolution != "won't fix" and statusCategory != Done and labels = "ALERT{group1}" and project="TEST" order by status ASC,resolutiondate DESC`,
+			expectedJql: `(resolution is EMPTY or resolution != "won't fix") and statusCategory != Done and labels = "ALERT{group1}" and project="TEST" order by status ASC,resolutiondate DESC`,
 		},
 		{
 			name: "resolved and custom dedup key field",
