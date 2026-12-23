@@ -266,20 +266,6 @@ func (sn *Notifier) Notify(ctx context.Context, alerts ...*types.Alert) (bool, e
 	return true, nil
 }
 
-// commonAlertGeneratorURL returns the common GeneratorURL for all alerts, or an empty string if they differ.
-func commonAlertGeneratorURL(_ context.Context, alerts templates.ExtendedAlerts) string {
-	if len(alerts) == 0 || len(alerts[0].GeneratorURL) == 0 {
-		return ""
-	}
-	firstURL := alerts[0].GeneratorURL
-	for _, a := range alerts {
-		if a.GeneratorURL != firstURL {
-			return ""
-		}
-	}
-	return firstURL
-}
-
 func (sn *Notifier) createSlackMessage(ctx context.Context, alerts []*types.Alert, l log.Logger) (*slackMessage, *templates.ExtendedData, error) {
 	var tmplErr error
 	tmpl, data := templates.TmplText(ctx, sn.tmpl, alerts, l, &tmplErr)
@@ -287,12 +273,7 @@ func (sn *Notifier) createSlackMessage(ctx context.Context, alerts []*types.Aler
 	// Augment extended Alert data with any extra data if provided.
 	receivers.ApplyExtraData(ctx, data.Alerts)
 
-	ruleURL := receivers.JoinURLPath(sn.tmpl.ExternalURL.String(), "/alerting/list", l)
-
-	// If all alerts have the same GeneratorURL, use that.
-	if commonGeneratorURL := commonAlertGeneratorURL(ctx, data.Alerts); commonGeneratorURL != "" {
-		ruleURL = commonGeneratorURL
-	}
+	ruleURL := receivers.RuleURL(sn.tmpl.ExternalURL.String(), data.Alerts, l)
 
 	title, truncated := receivers.TruncateInRunes(tmpl(sn.settings.Title), slackMaxTitleLenRunes)
 	if truncated {

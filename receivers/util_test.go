@@ -13,6 +13,8 @@ import (
 	"github.com/go-kit/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/grafana/alerting/templates"
 )
 
 // Test certificates from https://github.com/golang/go/blob/4f852b9734249c063928b34a02dd689e03a8ab2c/src/crypto/tls/tls_test.go#L34
@@ -179,4 +181,30 @@ func TestSenderDisablesKeepAlives(t *testing.T) {
 	assert.Eventually(t, func() bool {
 		return atomic.LoadInt32(&counter.active) == 0
 	}, time.Second, 10*time.Millisecond, "connections were kept alive when they should have been closed")
+}
+
+func TestRuleURL(t *testing.T) {
+	const externalURL = "http://localhost/grafana"
+	const listURL = "http://localhost/grafana/alerting/list"
+	const ruleA = "http://localhost/grafana/alerting/grafana/rule-a/view"
+	const ruleB = "http://localhost/grafana/alerting/grafana/rule-b/view"
+
+	tests := []struct {
+		name   string
+		alerts templates.ExtendedAlerts
+		exp    string
+	}{
+		{name: "no alerts falls back to alert list", alerts: nil, exp: listURL},
+		{name: "alert without generator URL falls back to alert list", alerts: templates.ExtendedAlerts{{}}, exp: listURL},
+		{name: "single alert links to its rule", alerts: templates.ExtendedAlerts{{GeneratorURL: ruleA}}, exp: ruleA},
+		{name: "alerts from the same rule link to that rule", alerts: templates.ExtendedAlerts{{GeneratorURL: ruleA}, {GeneratorURL: ruleA}}, exp: ruleA},
+		{name: "alerts from different rules fall back to alert list", alerts: templates.ExtendedAlerts{{GeneratorURL: ruleA}, {GeneratorURL: ruleB}}, exp: listURL},
+		{name: "mixed empty and set generator URLs fall back to alert list", alerts: templates.ExtendedAlerts{{GeneratorURL: ruleA}, {}}, exp: listURL},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.exp, RuleURL(externalURL, tc.alerts, log.NewNopLogger()))
+		})
+	}
 }
