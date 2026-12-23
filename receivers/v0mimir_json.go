@@ -66,7 +66,13 @@ func getReceiversURLString(ptr unsafe.Pointer) *string {
 }
 
 func newPlainSecretsAPI() jsoniter.API {
-	api := jsoniter.ConfigCompatibleWithStandardLibrary
+	// Use the standard-compatible flags without registering plaintext encoders
+	// on jsoniter's shared standard-compatible API.
+	api := jsoniter.Config{
+		EscapeHTML:             true,
+		SortMapKeys:            true,
+		ValidateJsonRawMessage: true,
+	}.Froze()
 
 	secretEnc := &secretEncoder{}
 	amcfgSecretURLEnc := &secretURLEncoder{getURLString: getAmcfgURLString}
@@ -74,17 +80,21 @@ func newPlainSecretsAPI() jsoniter.API {
 
 	extension := jsoniter.EncoderExtension{
 		// Value types
-		reflect2.TypeOfPtr((*amcfg.Secret)(nil)).Elem():          secretEnc,
-		reflect2.TypeOfPtr((*commoncfg.Secret)(nil)).Elem():      secretEnc,
-		reflect2.TypeOfPtr((*Secret)(nil)).Elem():                secretEnc,
-		reflect2.TypeOfPtr((*amcommoncfg.SecretURL)(nil)).Elem(): amcfgSecretURLEnc,
-		reflect2.TypeOfPtr((*SecretURL)(nil)).Elem():             receiversSecretURLEnc,
+		reflect2.TypeOfPtr((*amcfg.Secret)(nil)).Elem():                  secretEnc,
+		reflect2.TypeOfPtr((*commoncfg.Secret)(nil)).Elem():              secretEnc,
+		reflect2.TypeOfPtr((*Secret)(nil)).Elem():                        secretEnc,
+		reflect2.TypeOfPtr((*SecretTemplateURL)(nil)).Elem():             secretEnc,
+		reflect2.TypeOfPtr((*amcommoncfg.SecretTemplateURL)(nil)).Elem(): secretEnc,
+		reflect2.TypeOfPtr((*amcommoncfg.SecretURL)(nil)).Elem():         amcfgSecretURLEnc,
+		reflect2.TypeOfPtr((*SecretURL)(nil)).Elem():                     receiversSecretURLEnc,
 		// Pointer types
-		reflect2.TypeOfPtr((*amcfg.Secret)(nil)):          &jsoniter.OptionalEncoder{ValueEncoder: secretEnc},
-		reflect2.TypeOfPtr((*commoncfg.Secret)(nil)):      &jsoniter.OptionalEncoder{ValueEncoder: secretEnc},
-		reflect2.TypeOfPtr((*Secret)(nil)):                &jsoniter.OptionalEncoder{ValueEncoder: secretEnc},
-		reflect2.TypeOfPtr((*amcommoncfg.SecretURL)(nil)): &jsoniter.OptionalEncoder{ValueEncoder: amcfgSecretURLEnc},
-		reflect2.TypeOfPtr((*SecretURL)(nil)):             &jsoniter.OptionalEncoder{ValueEncoder: receiversSecretURLEnc},
+		reflect2.TypeOfPtr((*amcfg.Secret)(nil)):                  &jsoniter.OptionalEncoder{ValueEncoder: secretEnc},
+		reflect2.TypeOfPtr((*commoncfg.Secret)(nil)):              &jsoniter.OptionalEncoder{ValueEncoder: secretEnc},
+		reflect2.TypeOfPtr((*Secret)(nil)):                        &jsoniter.OptionalEncoder{ValueEncoder: secretEnc},
+		reflect2.TypeOfPtr((*SecretTemplateURL)(nil)):             &jsoniter.OptionalEncoder{ValueEncoder: secretEnc},
+		reflect2.TypeOfPtr((*amcommoncfg.SecretTemplateURL)(nil)): &jsoniter.OptionalEncoder{ValueEncoder: secretEnc},
+		reflect2.TypeOfPtr((*amcommoncfg.SecretURL)(nil)):         &jsoniter.OptionalEncoder{ValueEncoder: amcfgSecretURLEnc},
+		reflect2.TypeOfPtr((*SecretURL)(nil)):                     &jsoniter.OptionalEncoder{ValueEncoder: receiversSecretURLEnc},
 	}
 
 	api.RegisterExtension(extension)

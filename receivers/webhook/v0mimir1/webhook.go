@@ -17,27 +17,24 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
-	"github.com/prometheus/alertmanager/tracing"
 	commoncfg "github.com/prometheus/common/config"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
 
+	amcommoncfg "github.com/prometheus/alertmanager/config/common"
 	"github.com/prometheus/alertmanager/notify"
 	"github.com/prometheus/alertmanager/template"
+	"github.com/prometheus/alertmanager/tracing"
 	"github.com/prometheus/alertmanager/types"
 
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
 	"github.com/grafana/alerting/logging"
 )
-
-var tracer = otel.Tracer("github.com/prometheus/alertmanager/notify/webhook")
 
 // Notifier implements a Notifier for generic webhooks.
 type Notifier struct {
@@ -91,18 +88,17 @@ func (n *Notifier) SendResolved() bool { return n.conf.SendResolved() }
 
 // Notify implements the Notifier interface.
 func (n *Notifier) Notify(ctx context.Context, alerts ...*types.Alert) (bool, error) {
-	ctx, span := tracer.Start(ctx, "webhook.Notifier.Notify", trace.WithAttributes(
-		attribute.Int("alerts", len(alerts)),
-	))
-	defer span.End()
-
 	alerts, numTruncated := truncateAlerts(n.conf.MaxAlerts, alerts)
-	data := notify.GetTemplateData(ctx, n.tmpl, alerts, logging.NewSlogLogger(n.logger))
+	logger := logging.NewSlogLogger(n.logger)
+	data := notify.GetTemplateData(ctx, n.tmpl, alerts, logger)
 
 	groupKey, err := notify.ExtractGroupKey(ctx)
 	if err != nil {
-		level.Error(n.logger).Log("err", err)
+		return false, err
 	}
+
+	logger = logger.With("group_key", groupKey)
+	logger.Debug("extracted group key")
 
 	msg := &Message{
 		Version:         "4",
@@ -117,6 +113,20 @@ func (n *Notifier) Notify(ctx context.Context, alerts ...*types.Alert) (bool, er
 	}
 
 	url := n.conf.URL.String()
+	if strings.Contains(url, "{{") {
+		var tmplErr error
+		tmpl := notify.TmplText(n.tmpl, data, &tmplErr)
+		url = tmpl(url)
+		if tmplErr != nil {
+			return false, errors.New("failed to template webhook URL")
+		}
+		if url == "" {
+			return false, errors.New("webhook URL is empty after templating")
+		}
+		if _, err := amcommoncfg.ParseURL(url); err != nil {
+			return false, errors.New("invalid webhook URL after templating")
+		}
+	}
 
 	if n.conf.Timeout > 0 {
 		postCtx, cancel := context.WithTimeoutCause(ctx, time.Duration(n.conf.Timeout), fmt.Errorf("configured webhook timeout reached (%s)", n.conf.Timeout))

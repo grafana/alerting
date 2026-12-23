@@ -20,7 +20,7 @@ const FullValidConfigForTesting = `{
 // set to non-zero values.
 func GetFullValidConfig() Config {
 	cfg := DefaultConfig
-	cfg.URL = receivers.MustParseSecretURL("http://webhook.example.com")
+	cfg.URL = new(receivers.SecretTemplateURL("http://webhook.example.com"))
 	cfg.MaxAlerts = 100
 	cfg.Timeout = model.Duration(30 * time.Second)
 	return cfg

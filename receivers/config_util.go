@@ -50,6 +50,23 @@ func (fn DecryptFunc) DecryptSecretURL(key string) (SecretURL, bool, error) {
 	return SecretURL{URL: parsedURL}, true, nil
 }
 
+// DecryptSecretTemplateURL keeps the existing static secret parser and secure
+// override precedence, while retaining valid templates as text until delivery.
+func (fn DecryptFunc) DecryptSecretTemplateURL(key string) (SecretTemplateURL, bool, error) {
+	raw, ok := fn(key, "")
+	if !ok {
+		return "", false, nil
+	}
+	if templated, err := validateURLTemplate(raw); templated || err != nil {
+		return SecretTemplateURL(raw), true, err
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "", true, fmt.Errorf("invalid URL for %s: %w", key, err)
+	}
+	return SecretTemplateURL(parsed.String()), true, nil
+}
+
 type CommaSeparatedStrings []string
 
 func (r *CommaSeparatedStrings) UnmarshalJSON(b []byte) error {

@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+
+	amcommoncfg "github.com/prometheus/alertmanager/config/common"
 )
 
 type NotifierConfig struct {
@@ -148,6 +150,67 @@ func (s *SecretURL) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	return json.Unmarshal(data, (*URL)(s))
+}
+
+// SecretTemplateURL is a Secret string that represents a URL which may contain
+// Go template syntax. It uses Grafana's secret masking and static URL decoding.
+type SecretTemplateURL Secret
+
+func (s SecretTemplateURL) String() string { return string(s) }
+
+// MarshalYAML implements the yaml.Marshaler interface for SecretTemplateURL.
+func (SecretTemplateURL) MarshalYAML() (any, error) { return secretToken, nil }
+
+// UnmarshalYAML implements the yaml.Unmarshaler interface for SecretTemplateURL.
+func (s *SecretTemplateURL) UnmarshalYAML(unmarshal func(any) error) error {
+	var text string
+	if err := unmarshal(&text); err != nil {
+		return err
+	}
+	if templated, err := validateURLTemplate(text); templated || err != nil {
+		if err == nil {
+			*s = SecretTemplateURL(text)
+		}
+		return err
+	}
+	var static SecretURL
+	if err := static.UnmarshalYAML(unmarshal); err != nil {
+		return err
+	}
+	*s = SecretTemplateURL(static.String())
+	return nil
+}
+
+// MarshalJSON implements the json.Marshaler interface for SecretTemplateURL.
+func (SecretTemplateURL) MarshalJSON() ([]byte, error) { return json.Marshal(secretToken) }
+
+// UnmarshalJSON implements the json.Unmarshaler interface for SecretTemplateURL.
+func (s *SecretTemplateURL) UnmarshalJSON(data []byte) error {
+	var text string
+	if err := json.Unmarshal(data, &text); err != nil {
+		return err
+	}
+	if templated, err := validateURLTemplate(text); templated || err != nil {
+		if err == nil {
+			*s = SecretTemplateURL(text)
+		}
+		return err
+	}
+	var static SecretURL
+	if err := static.UnmarshalJSON(data); err != nil {
+		return err
+	}
+	*s = SecretTemplateURL(static.String())
+	return nil
+}
+
+func validateURLTemplate(text string) (bool, error) {
+	templated, err := amcommoncfg.ContainsTemplating(text)
+	if err != nil {
+		// Parser errors may include parts of the secret template.
+		return templated, errors.New("invalid webhook URL template syntax")
+	}
+	return templated, nil
 }
 
 func MustParseURL(s string) *URL {

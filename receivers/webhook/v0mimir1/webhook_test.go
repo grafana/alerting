@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"testing"
 
 	"github.com/go-kit/log"
@@ -32,13 +31,9 @@ import (
 )
 
 func TestWebhookRetry(t *testing.T) {
-	u, err := url.Parse("http://example.com")
-	if err != nil {
-		require.NoError(t, err)
-	}
 	notifier, err := New(
 		&Config{
-			URL:        &receivers.SecretURL{URL: u},
+			URL:        new(receivers.SecretTemplateURL("http://example.com")),
 			HTTPConfig: &httpcfg.HTTPClientConfig{},
 		},
 		test.CreateTmpl(t),
@@ -107,7 +102,7 @@ func TestWebhookRedactedURL(t *testing.T) {
 	secret := "secret"
 	notifier, err := New(
 		&Config{
-			URL:        &receivers.SecretURL{URL: u},
+			URL:        new(receivers.SecretTemplateURL(u.String())),
 			HTTPConfig: &httpcfg.HTTPClientConfig{},
 		},
 		test.CreateTmpl(t),

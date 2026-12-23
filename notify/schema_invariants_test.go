@@ -34,9 +34,10 @@ import (
 // every integration and is never exposed via the per-integration schema, so it's skipped outright
 // rather than expanded like other inline structs.
 var (
-	secretType         = reflect.TypeOf(receivers.Secret(""))
-	secretURLType      = reflect.TypeOf(receivers.SecretURL{})
-	notifierConfigType = reflect.TypeOf(receivers.NotifierConfig{})
+	secretType            = reflect.TypeOf(receivers.Secret(""))
+	secretURLType         = reflect.TypeOf(receivers.SecretURL{})
+	secretTemplateURLType = reflect.TypeFor[receivers.SecretTemplateURL]()
+	notifierConfigType    = reflect.TypeOf(receivers.NotifierConfig{})
 )
 
 // receiversPkgPrefix bounds how deep subform recursion goes: only structs declared under
@@ -240,7 +241,7 @@ func derefType(t reflect.Type) reflect.Type {
 
 func isSecretGoType(t reflect.Type) bool {
 	t = derefType(t)
-	return t == secretType || t == secretURLType
+	return t == secretType || t == secretURLType || t == secretTemplateURLType
 }
 
 func isPlausibleSecretHolder(t reflect.Type) bool {

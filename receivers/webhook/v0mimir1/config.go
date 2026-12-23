@@ -46,7 +46,7 @@ type Config struct {
 	HTTPConfig *httpcfg.HTTPClientConfig `yaml:"http_config,omitempty" json:"http_config,omitempty"`
 
 	// URL to send POST request to.
-	URL *receivers.SecretURL `yaml:"url" json:"url"`
+	URL *receivers.SecretTemplateURL `yaml:"url" json:"url"`
 
 	// MaxAlerts is the maximum number of alerts to be sent per webhook message.
 	// Alerts exceeding this threshold will be truncated. Setting this to 0
@@ -75,7 +75,7 @@ func NewConfig(jsonData json.RawMessage, decrypt receivers.DecryptFunc) (Config,
 	if err := json.Unmarshal(jsonData, &settings); err != nil {
 		return Config{}, fmt.Errorf("failed to unmarshal settings: %w", err)
 	}
-	if webhookURL, ok, err := decrypt.DecryptSecretURL("url"); ok {
+	if webhookURL, ok, err := decrypt.DecryptSecretTemplateURL("url"); ok {
 		if err != nil {
 			return Config{}, fmt.Errorf("failed to decrypt url: %w", err)
 		}

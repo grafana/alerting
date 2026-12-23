@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	yamlv3 "go.yaml.in/yaml/v3"
 	"gopkg.in/yaml.v2"
 
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
@@ -38,6 +39,43 @@ func TestWebhookURLIsPresent(t *testing.T) {
 	}
 	if err.Error() != expected {
 		t.Errorf("\nexpected:\n%v\ngot:\n%v", expected, err.Error())
+	}
+}
+
+func TestWebhookYAMLURL(t *testing.T) {
+	type urlCase struct{ name, input, url, err string }
+	cases := []urlCase{
+		{name: "null", input: `url: null`, err: "missing url in webhook config"},
+		{name: "empty", input: `url: ''`, err: "unsupported scheme"},
+		{name: "object", input: `url: {}`, err: "cannot unmarshal"},
+		{name: "static", input: `url: http://localhost:8080/hooks`, url: "http://localhost:8080/hooks"},
+		{name: "redacted", input: `url: '<secret>'`},
+		{name: "template", input: `url: 'http://localhost:8080/{{ .Status }}'`, url: "http://localhost:8080/{{ .Status }}"},
+		{name: "invalid template", input: `url: 'http://localhost:8080/{{'`, err: "invalid webhook URL template syntax"},
+	}
+	for _, decoder := range []struct {
+		name   string
+		decode func([]byte, any) error
+		cases  []urlCase
+	}{
+		{"YAML v2", yaml.UnmarshalStrict, cases},
+		{"YAML v3", yamlv3.Unmarshal, append([]urlCase{{name: "omitted", input: `{}`, err: "missing url in webhook config"}}, cases...)},
+	} {
+		t.Run(decoder.name, func(t *testing.T) {
+			for _, tc := range decoder.cases {
+				t.Run(tc.name, func(t *testing.T) {
+					var cfg Config
+					err := decoder.decode([]byte(tc.input), &cfg)
+					if tc.err != "" {
+						require.ErrorContains(t, err, tc.err)
+						return
+					}
+					require.NoError(t, err)
+					require.NotNil(t, cfg.URL)
+					require.Equal(t, tc.url, cfg.URL.String())
+				})
+			}
+		})
 	}
 }
 
@@ -144,6 +182,77 @@ func TestNewConfig(t *testing.T) {
 			expectedInitError: "missing url in webhook config",
 		},
 		{
+			name:              "Null URL is missing",
+			settings:          `{"url": null}`,
+			expectedInitError: "missing url in webhook config",
+		},
+		{
+			name:              "Empty settings URL fails before secure override",
+			settings:          `{"url": ""}`,
+			secrets:           map[string][]byte{"url": []byte("http://localhost:8080/hooks")},
+			expectedInitError: "unsupported scheme",
+		},
+		{
+			name:              "Object URL fails before secure override",
+			settings:          `{"url": {}}`,
+			secrets:           map[string][]byte{"url": []byte("http://localhost:8080/hooks")},
+			expectedInitError: "cannot unmarshal object",
+		},
+		{
+			name:     "Empty decrypted URL preserves legacy loading",
+			settings: `{"url": "http://localhost:8080/hooks"}`,
+			secrets:  map[string][]byte{"url": {}},
+			expectedConfig: Config{
+				NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
+				HTTPConfig:     &defaultHTTPConfig,
+				URL:            new(receivers.SecretTemplateURL("")),
+			},
+		},
+		{
+			name:     "Relative decrypted URL preserves legacy loading",
+			settings: `{"url": null}`,
+			secrets:  map[string][]byte{"url": []byte("hooks")},
+			expectedConfig: Config{
+				NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
+				HTTPConfig:     &defaultHTTPConfig,
+				URL:            new(receivers.SecretTemplateURL("hooks")),
+			},
+		},
+		{
+			name:     "Redacted URL without secure value preserves legacy loading",
+			settings: `{"url": "\u003csecret\u003e"}`,
+			expectedConfig: Config{
+				NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
+				HTTPConfig:     &defaultHTTPConfig,
+				URL:            new(receivers.SecretTemplateURL("")),
+			},
+		},
+		{
+			name:     "Decrypted template overrides a redacted URL",
+			settings: `{"url": "\u003csecret\u003e"}`,
+			secrets:  map[string][]byte{"url": []byte(`http://localhost:8080/{{ .Status }}`)},
+			expectedConfig: Config{
+				NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
+				HTTPConfig:     &defaultHTTPConfig,
+				URL:            new(receivers.SecretTemplateURL(`http://localhost:8080/{{ .Status }}`)),
+			},
+		},
+		{
+			name:              "Invalid template syntax",
+			settings:          `{"url": "http://localhost:8080/{{"}`,
+			expectedInitError: "invalid webhook URL template syntax",
+		},
+		{
+			name:     "Legacy setting duplicates and stored duration grammar are unchanged",
+			settings: `{"url":"http://localhost/first","url":"http://localhost/last","timeout":"1d"}`,
+			expectedConfig: Config{
+				NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
+				HTTPConfig:     &defaultHTTPConfig,
+				URL:            new(receivers.SecretTemplateURL("http://localhost/last")),
+				Timeout:        86400000000000,
+			},
+		},
+		{
 			name: "Minimal valid configuration",
 			settings: `{
 				"url": "http://webhook.example.com"
@@ -151,7 +260,7 @@ func TestNewConfig(t *testing.T) {
 			expectedConfig: Config{
 				NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
 				HTTPConfig:     &defaultHTTPConfig,
-				URL:            receivers.MustParseSecretURL("http://webhook.example.com"),
+				URL:            new(receivers.SecretTemplateURL("http://webhook.example.com")),
 			},
 		},
 		{
@@ -163,7 +272,7 @@ func TestNewConfig(t *testing.T) {
 			expectedConfig: Config{
 				NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
 				HTTPConfig:     &defaultHTTPConfig,
-				URL:            receivers.MustParseSecretURL("http://webhook.example.com/secret"),
+				URL:            new(receivers.SecretTemplateURL("http://webhook.example.com/secret")),
 			},
 		},
 		{
@@ -177,7 +286,7 @@ func TestNewConfig(t *testing.T) {
 			expectedConfig: Config{
 				NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
 				HTTPConfig:     &defaultHTTPConfig,
-				URL:            receivers.MustParseSecretURL("http://override.example.com"),
+				URL:            new(receivers.SecretTemplateURL("http://override.example.com")),
 			},
 		},
 		{
