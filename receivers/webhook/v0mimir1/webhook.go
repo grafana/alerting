@@ -112,6 +112,14 @@ func (n *Notifier) Notify(ctx context.Context, alerts ...*types.Alert) (bool, er
 		return false, err
 	}
 
+	// Override the payload if a custom one is configured.
+	if n.conf.Payload != nil && n.conf.Payload.Value != nil {
+		buf, err = n.renderPayload(msg)
+		if err != nil {
+			return false, fmt.Errorf("failed to render custom payload: %w", err)
+		}
+	}
+
 	url := n.conf.URL.String()
 	if strings.Contains(url, "{{") {
 		var tmplErr error
@@ -148,4 +156,27 @@ func (n *Notifier) Notify(ctx context.Context, alerts ...*types.Alert) (bool, er
 		return shouldRetry, notify.NewErrorWithReason(notify.GetFailureReasonFromStatusCode(resp.StatusCode), err)
 	}
 	return shouldRetry, err
+}
+
+func (n *Notifier) renderPayload(
+	data *Message,
+) (bytes.Buffer, error) {
+	var (
+		tmplTextErr  error
+		tmplText     = notify.TmplText(n.tmpl, data.Data, &tmplTextErr)
+		tmplTextFunc = func(tmpl string) (string, error) {
+			return tmplText(tmpl), tmplTextErr
+		}
+	)
+	var err error
+	rendered, err := template.DeepCopyWithTemplate(n.conf.Payload.Value, tmplTextFunc)
+	if err != nil {
+		return bytes.Buffer{}, err
+	}
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(rendered); err != nil {
+		return bytes.Buffer{}, err
+	}
+	return buf, nil
 }

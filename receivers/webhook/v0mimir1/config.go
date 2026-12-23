@@ -56,9 +56,10 @@ type Config struct {
 	// Timeout is the maximum time allowed to invoke the webhook. Setting this to 0
 	// does not impose a timeout.
 	Timeout model.Duration `yaml:"timeout" json:"timeout"`
+	Payload *Payload       `yaml:"payload,omitempty" json:"payload,omitempty"`
 }
 
-// UnmarshalYAML implements the yaml.Unmarshaler interface.
+// UnmarshalYAML uses the native typed payload in upstream YAML.
 func (c *Config) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	*c = DefaultConfig
 	type plain Config
@@ -150,6 +151,13 @@ var Schema = schema.NewIntegrationSchemaVersion(schema.IntegrationSchemaVersion{
 			Element:      schema.ElementTypeInput,
 			InputType:    schema.InputTypeText,
 			PropertyName: "timeout",
+		},
+		{
+			Label:        "Payload (YAML)",
+			Description:  `YAML source for the custom HTTP body. Leave blank to use the default body. Quote templates used as YAML strings, for example: status: '{{ .Status }}'.`,
+			Element:      schema.ElementTypeTextArea,
+			InputType:    schema.InputTypeText,
+			PropertyName: "payload",
 		},
 		httpcfg.V0HttpConfigOption(),
 	},

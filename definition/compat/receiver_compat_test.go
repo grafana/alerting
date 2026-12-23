@@ -10,6 +10,7 @@ import (
 	"github.com/go-kit/log"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	jsoniter "github.com/json-iterator/go"
 	"github.com/prometheus/alertmanager/config"
 	"github.com/prometheus/alertmanager/notify/test"
 	"github.com/stretchr/testify/require"
@@ -54,6 +55,21 @@ receivers:
   webhook_configs:
   - url: 'http://localhost:8080/{{ .Status }}'
 `
+	const global = `global:
+  http_config:
+    follow_redirects: false
+    authorization:
+      credentials: test-webhook-credential
+`
+	const structured = global + minimal + `    max_alerts: 3
+    timeout: 2s
+    payload:
+      entries:
+      - value: '{{ .Receiver }}'
+        empty: ''
+        nil_value: null
+        max: 18446744073709551615
+`
 	for _, parser := range []struct {
 		name string
 		load func(string) (*config.Config, error)
@@ -69,15 +85,17 @@ receivers:
 		}},
 	} {
 		for _, tc := range []struct {
-			name, input, timeoutJSON         string
-			upstreamTimeout, reloadedTimeout time.Duration
-			parseErr                         bool
+			name, input, timeoutJSON, storeErr string
+			upstreamTimeout, reloadedTimeout   time.Duration
+			structured, parseErr               bool
 		}{
 			{name: "URL only", input: minimal, timeoutJSON: `"0s"`},
+			{name: "structured", input: structured, timeoutJSON: `"2s"`, upstreamTimeout: 2 * time.Second, reloadedTimeout: 2 * time.Second, structured: true},
 			{name: "millisecond boundary", input: minimal + "    timeout: 1ms\n", timeoutJSON: `"1ms"`, upstreamTimeout: time.Millisecond, reloadedTimeout: time.Millisecond},
 			{name: "below millisecond", input: minimal + "    timeout: 500us\n", timeoutJSON: `"0s"`, upstreamTimeout: 500 * time.Microsecond},
 			{name: "fractional millisecond", input: minimal + "    timeout: 1500us\n", timeoutJSON: `"1ms"`, upstreamTimeout: 1500 * time.Microsecond, reloadedTimeout: time.Millisecond},
 			{name: "negative", input: minimal + "    timeout: -1s\n", timeoutJSON: `"0s"`, upstreamTimeout: -time.Second},
+			{name: "numeric and string key collision", input: minimal + "    payload: {0x2a: numeric, '42': string}\n", storeErr: `mapping key "42" already defined`},
 			{name: "old fork day unit", input: minimal + "    timeout: 1d\n", parseErr: true},
 		} {
 			t.Run(parser.name+"/"+tc.name, func(t *testing.T) {
@@ -108,9 +126,15 @@ receivers:
 				require.Len(t, integrations, 1)
 				require.Equal(t, schema.V0mimir1, integrations[0].Schema.Version)
 				settings, err := integrations[0].ConfigJSON()
+				if tc.storeErr != "" {
+					require.ErrorContains(t, err, tc.storeErr)
+					require.Nil(t, settings)
+					return
+				}
 				require.NoError(t, err)
 				var wire struct {
 					Timeout json.RawMessage `json:"timeout"`
+					Payload json.RawMessage `json:"payload"`
 				}
 				require.NoError(t, json.Unmarshal(settings, &wire))
 				require.Equal(t, tc.timeoutJSON, string(wire.Timeout))
@@ -124,6 +148,32 @@ receivers:
 				})
 				require.NoError(t, err)
 				require.True(t, n.SendResolved())
+				if !tc.structured {
+					require.Nil(t, wire.Payload)
+					require.Nil(t, loaded.Payload)
+					require.Zero(t, loaded.MaxAlerts)
+					return
+				}
+				var source string
+				require.NoError(t, json.Unmarshal(wire.Payload, &source))
+				require.NotEmpty(t, source)
+				require.EqualValues(t, 3, loaded.MaxAlerts)
+				httpConfig := loaded.HTTPConfig.ToCommonHTTPClientConfig()
+				require.False(t, httpConfig.FollowRedirects)
+				require.NotNil(t, httpConfig.Authorization)
+				require.Equal(t, "test-webhook-credential", string(httpConfig.Authorization.Credentials))
+				local.WebhookConfigs[0] = &loaded
+				reloaded := compat.DefinitionReceiverToUpstreamReceiver(local)
+				require.Equal(t, map[string]any{"entries": []any{map[string]any{
+					"value": `{{ .Receiver }}`, "empty": "", "nil_value": nil,
+					"max": uint64(18446744073709551615),
+				}}}, reloaded.WebhookConfigs[0].Payload)
+				for _, marshal := range []func(any) ([]byte, error){yaml.Marshal, json.Marshal, jsoniter.ConfigCompatibleWithStandardLibrary.Marshal} {
+					redacted, err := marshal(local)
+					require.NoError(t, err)
+					require.NotContains(t, string(redacted), "localhost:8080")
+					require.NotContains(t, string(redacted), "test-webhook-credential")
+				}
 			})
 		}
 	}

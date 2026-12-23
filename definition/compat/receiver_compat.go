@@ -272,12 +272,17 @@ func UpstreamReceiverToDefinitionReceiver(r config.Receiver) Receiver {
 		if c.URL != "" {
 			url = new(receivers.SecretTemplateURL(c.URL))
 		}
+		var payload *webhook_v0mimir1.Payload
+		if c.Payload != nil {
+			payload = new(webhook_v0mimir1.Payload{Value: c.Payload})
+		}
 		def.WebhookConfigs = append(def.WebhookConfigs, &webhook_v0mimir1.Config{
 			NotifierConfig: receivers.NotifierConfig(c.NotifierConfig),
 			HTTPConfig:     httpcfg.FromCommonHTTPClientConfig(c.HTTPConfig),
 			URL:            url,
 			MaxAlerts:      c.MaxAlerts,
 			Timeout:        model.Duration(max(c.Timeout, 0)),
+			Payload:        payload,
 		})
 	}
 
@@ -560,12 +565,17 @@ func DefinitionReceiverToUpstreamReceiver(r Receiver) config.Receiver {
 		if c.URL != nil {
 			url = amcommoncfg.SecretTemplateURL(*c.URL)
 		}
+		var payload any
+		if c.Payload != nil {
+			payload = c.Payload.Value
+		}
 		cfg := &webhook.WebhookConfig{
 			NotifierConfig: amcommoncfg.NotifierConfig(c.NotifierConfig),
 			HTTPConfig:     c.HTTPConfig.ToCommonHTTPClientConfig(),
 			URL:            url,
 			MaxAlerts:      c.MaxAlerts,
 			Timeout:        time.Duration(c.Timeout),
+			Payload:        payload,
 		}
 		upstream.WebhookConfigs = append(upstream.WebhookConfigs, cfg)
 	}

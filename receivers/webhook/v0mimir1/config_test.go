@@ -79,6 +79,38 @@ func TestWebhookYAMLURL(t *testing.T) {
 	}
 }
 
+func TestWebhookYAMLPayload(t *testing.T) {
+	for _, codec := range []struct {
+		name   string
+		decode func([]byte, any) error
+		encode func(any) ([]byte, error)
+	}{
+		{"YAML v2", yaml.Unmarshal, yaml.Marshal},
+		{"YAML v3", yamlv3.Unmarshal, yamlv3.Marshal},
+	} {
+		t.Run(codec.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				value string
+				want  any
+			}{
+				{`""`, ""},
+				{`false`, false},
+				{`['true', '{{ .Status }}', null, '']`, []any{"true", "{{ .Status }}", nil, ""}},
+			} {
+				var cfg Config
+				require.NoError(t, codec.decode([]byte("url: http://localhost/hook\npayload: "+tc.value), &cfg))
+				encoded, err := codec.encode(cfg)
+				require.NoError(t, err)
+				var wire struct {
+					Payload any `yaml:"payload"`
+				}
+				require.NoError(t, codec.decode(encoded, &wire))
+				require.Equal(t, tc.want, wire.Payload)
+			}
+		})
+	}
+}
+
 func TestWebhookHttpConfigIsOptional(t *testing.T) {
 	in := `
 url: 'http://example.com'
@@ -243,6 +275,64 @@ func TestNewConfig(t *testing.T) {
 			expectedInitError: "invalid webhook URL template syntax",
 		},
 		{
+			name:              "JSON number is not YAML source text",
+			settings:          `{"url":"http://localhost/h","payload":42}`,
+			expectedInitError: "cannot unmarshal number",
+		},
+		{
+			name:     "JSON object is accepted as a payload",
+			settings: `{"url":"http://localhost/h","payload":{"count":2}}`,
+			expectedConfig: Config{
+				NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
+				HTTPConfig:     &defaultHTTPConfig,
+				URL:            new(receivers.SecretTemplateURL("http://localhost/h")),
+				Payload:        new(Payload{Value: map[string]any{"count": 2}}),
+			},
+		},
+		{
+			name:     "JSON object keeps nested values and exact large integers",
+			settings: `{"url":"http://localhost/h","payload":{"items":[18446744073709551615,1.25,true,null,{"template":"{{ .Status }}","text":"true","unicode":"\ud83d\ude00"}]}}`,
+			expectedConfig: Config{
+				NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
+				HTTPConfig:     &defaultHTTPConfig,
+				URL:            new(receivers.SecretTemplateURL("http://localhost/h")),
+				Payload: new(Payload{Value: map[string]any{"items": []any{
+					uint64(18446744073709551615), 1.25, true, nil,
+					map[string]any{"template": "{{ .Status }}", "text": "true", "unicode": "😀"},
+				}}}),
+			},
+		},
+		{
+			name:              "JSON object rejects integer overflow",
+			settings:          `{"url":"http://localhost/h","payload":{"count":18446744073709551616}}`,
+			expectedInitError: "integer out of range",
+		},
+		{
+			name:              "Malformed YAML payload",
+			settings:          `{"url":"http://localhost/h","payload":"items: ["}`,
+			expectedInitError: "invalid webhook payload YAML",
+		},
+		{
+			name:              "Multiple YAML documents are not a payload",
+			settings:          `{"url":"http://localhost/h","payload":"first\n---\nsecond"}`,
+			expectedInitError: "expected one document",
+		},
+		{
+			name:     "JSON syntax inside YAML source keeps its types",
+			settings: `{"url":"http://localhost/h","payload":"[18446744073709551615, 1.0e+20, true, {\"key\": [null, \"\"]}]\n"}`,
+			expectedConfig: Config{
+				NotifierConfig: receivers.NotifierConfig{VSendResolved: true},
+				HTTPConfig:     &defaultHTTPConfig,
+				URL:            new(receivers.SecretTemplateURL("http://localhost/h")),
+				Payload:        new(Payload{Value: []any{uint64(18446744073709551615), 1.0e+20, true, map[string]any{"key": []any{nil, ""}}}}),
+			},
+		},
+		{
+			name:              "Duplicate YAML keys are rejected",
+			settings:          `{"url":"http://localhost/h","payload":"{count: 1, count: 2}"}`,
+			expectedInitError: `mapping key "count" already defined`,
+		},
+		{
 			name:     "Legacy setting duplicates and stored duration grammar are unchanged",
 			settings: `{"url":"http://localhost/first","url":"http://localhost/last","timeout":"1d"}`,
 			expectedConfig: Config{
@@ -324,6 +414,18 @@ func TestNewConfig(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, c.expectedConfig, actual)
+			encoded, err := json.Marshal(actual)
+			require.NoError(t, err)
+			var wire struct {
+				Payload *string `json:"payload"`
+			}
+			require.NoError(t, json.Unmarshal(encoded, &wire))
+			if actual.Payload != nil {
+				require.NotNil(t, wire.Payload)
+			}
+			var reloaded Config
+			require.NoError(t, json.Unmarshal(encoded, &reloaded))
+			require.Equal(t, c.expectedConfig.Payload, reloaded.Payload)
 		})
 	}
 }
