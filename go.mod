@@ -176,7 +176,7 @@ require (
 )
 
 // Using a fork of the Alertmanager with Alerting Squad specific changes.
-replace github.com/prometheus/alertmanager => github.com/grafana/prometheus-alertmanager v0.25.1-0.20261123171000-38d22c616185
+replace github.com/prometheus/alertmanager => github.com/grafana/prometheus-alertmanager v0.25.1-0.20261124090446-7ae9df087a81
 
 replace github.com/Unknwon/com v1.0.1 => github.com/unknwon/com v1.0.1
 
