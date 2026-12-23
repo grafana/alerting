@@ -14,7 +14,7 @@ Last sync: 2026-12-23 UTC.
 
 - The `v0mimir1` notifier retains the local HTTP client constructor, go-kit
   logging and template logger adapter, and `SendResolved`. It uses the
-  validated stored webhook URL directly, without the upstream file fallback.
+  configured webhook URL directly, without the upstream file fallback.
 - The `v0mimir1` config retains local HTTP and secret types, JSON settings,
   decryption, validation, and schema. Grafana does not store `WebhookURLFile`.
 - The `v0mimir1` POST call retains its `bodyclose` lint annotation. The
