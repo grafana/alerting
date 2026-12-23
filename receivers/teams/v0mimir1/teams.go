@@ -35,15 +35,6 @@ import (
 )
 
 const (
-	TextColorAttention = "attention"
-	TextColorGood      = "good"
-
-	TextSizeLarge = "large"
-
-	TextWeightBolder = "bolder"
-)
-
-const (
 	colorRed   = "8C1A1A"
 	colorGreen = "2DC72D"
 	colorGrey  = "808080"

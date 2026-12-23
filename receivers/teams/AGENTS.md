@@ -19,8 +19,6 @@ Last sync: 2026-12-23 UTC.
   decryption, validation, and schema. Grafana does not store `WebhookURLFile`.
 - The `v0mimir1` POST call retains its `bodyclose` lint annotation. The
   response body is drained and closed by `notify.Drain`.
-- The `v0mimir1` package retains the prior exported Adaptive Card helpers,
-  types, and constants for Go callers. `Notify` uses only MessageCard.
 - The `v0mimir2` notifier retains the local `http/v0mimir` client constructor
   instead of the `v0.34.1` traced constructor. The local path supplies defaults
   for nil HTTP config, converts the native config, and validates it.
