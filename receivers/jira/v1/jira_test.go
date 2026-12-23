@@ -3,7 +3,9 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -1188,6 +1190,113 @@ func TestNotify(t *testing.T) {
 			require.Len(t, mock.Calls, 1)
 		})
 
+	})
+}
+
+func TestNotify_RetryOnStatusCode(t *testing.T) {
+	ctx := notify.WithGroupKey(context.Background(), "test_group")
+	tmpl := templates.ForTests(t)
+	baseURL := "https://jira.example.com/2"
+	u, _ := url.Parse(baseURL)
+	cfg := Config{URL: u, Summary: "sum", Description: "desc", User: "test", Password: "test"}
+	alert := &types.Alert{
+		Alert: model.Alert{
+			Labels:   model.LabelSet{"alertname": "TestAlert"},
+			StartsAt: time.Now(),
+		},
+	}
+
+	cases := []struct {
+		code  int
+		retry bool
+	}{
+		{http.StatusTooManyRequests, true},
+		{http.StatusInternalServerError, true},
+		{http.StatusBadGateway, true},
+		{http.StatusServiceUnavailable, true},
+		{http.StatusBadRequest, false},
+		{http.StatusUnauthorized, false},
+		{http.StatusNotFound, false},
+	}
+	for _, failingPath := range []string{"/search", "/issue"} {
+		for _, tc := range cases {
+			t.Run(fmt.Sprintf("%s returns %d", failingPath, tc.code), func(t *testing.T) {
+				mock := receivers.NewMockWebhookSender()
+				mock.SendWebhookFunc = func(_ context.Context, cmd *receivers.SendWebhookSettings) error {
+					if cmd.URL == baseURL+failingPath {
+						return &receivers.WebhookStatusError{StatusCode: tc.code, Status: http.StatusText(tc.code), Body: []byte("error")}
+					}
+					if cmd.URL == baseURL+"/search" {
+						return cmd.Validation(mustMarshal(issueSearchResultV2{}), http.StatusOK)
+					}
+					return cmd.Validation(nil, http.StatusCreated)
+				}
+
+				n := New(cfg, receivers.Metadata{}, tmpl, mock, log.NewNopLogger())
+				retry, err := n.Notify(ctx, alert)
+				require.Error(t, err)
+				require.Equal(t, tc.retry, retry)
+			})
+		}
+	}
+
+	t.Run("transition after a successful update", func(t *testing.T) {
+		cfg := cfg
+		cfg.ResolveTransition = "Done"
+		resolved := &types.Alert{
+			Alert: model.Alert{
+				Labels:   model.LabelSet{"alertname": "TestAlert"},
+				StartsAt: time.Now().Add(-time.Hour),
+				EndsAt:   time.Now().Add(-time.Minute),
+			},
+		}
+		open := issue{Key: "OPS-1", Fields: &issueFields{Status: &issueStatus{StatusCategory: keyValue{Key: "indeterminate"}}}}
+		transitionsURL := baseURL + "/issue/OPS-1/transitions"
+
+		for _, tc := range []struct {
+			code  int
+			retry bool
+		}{
+			{http.StatusTooManyRequests, true},
+			{http.StatusServiceUnavailable, true},
+			{http.StatusBadRequest, false},
+		} {
+			t.Run(fmt.Sprintf("POST returns %d", tc.code), func(t *testing.T) {
+				transitionPosted := false
+				mock := receivers.NewMockWebhookSender()
+				mock.SendWebhookFunc = func(_ context.Context, cmd *receivers.SendWebhookSettings) error {
+					switch {
+					case cmd.URL == baseURL+"/search":
+						return cmd.Validation(mustMarshal(issueSearchResultV2{Issues: []issue{open}}), http.StatusOK)
+					case cmd.URL == baseURL+"/issue/OPS-1" && cmd.HTTPMethod == http.MethodPut:
+						return cmd.Validation(nil, http.StatusNoContent)
+					case cmd.URL == transitionsURL && cmd.HTTPMethod == http.MethodGet:
+						return cmd.Validation(mustMarshal(issueTransitions{Transitions: []idNameValue{{ID: "31", Name: "Done"}}}), http.StatusOK)
+					case cmd.URL == transitionsURL && cmd.HTTPMethod == http.MethodPost:
+						transitionPosted = true
+						return &receivers.WebhookStatusError{StatusCode: tc.code, Status: http.StatusText(tc.code), Body: []byte("error")}
+					}
+					return fmt.Errorf("unexpected request %s %s", cmd.HTTPMethod, cmd.URL)
+				}
+
+				n := New(cfg, receivers.Metadata{}, tmpl, mock, log.NewNopLogger())
+				retry, err := n.Notify(ctx, resolved)
+				require.Error(t, err)
+				require.True(t, transitionPosted)
+				require.Equal(t, tc.retry, retry)
+			})
+		}
+	})
+
+	t.Run("a transport error is not retried", func(t *testing.T) {
+		mock := receivers.NewMockWebhookSender()
+		mock.SendWebhookFunc = func(context.Context, *receivers.SendWebhookSettings) error {
+			return errors.New("connection refused")
+		}
+		n := New(cfg, receivers.Metadata{}, tmpl, mock, log.NewNopLogger())
+		retry, err := n.Notify(ctx, alert)
+		require.Error(t, err)
+		require.False(t, retry)
 	})
 }
 

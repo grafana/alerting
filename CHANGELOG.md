@@ -6,6 +6,7 @@
 - [FEATURE] Telegram: allow configuring a custom Bot API base URL for local or proxied Telegram API servers.
 - [ENHANCEMENT] `TimedClient` records requests failed due to context cancellation with `status_code="canceled"` instead of `"error"`. Other request errors, including deadline exceeded, remain `"error"`.
 - [ENHANCEMENT] Reuse webhook HTTP connections with configurable per-client connection-pool limits and response-drain size (25 connections per host and 64 KiB by default).
+- [BUGFIX] Jira: retry 429 and 5xx responses within the same notification, as the v0mimir1 Jira integration does. `SendWebhook` now returns a `WebhookStatusError` with the status code and body for non-2xx responses; the error message is unchanged.
 
 ## Scope Glossary
 
