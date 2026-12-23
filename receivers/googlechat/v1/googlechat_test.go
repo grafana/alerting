@@ -623,9 +623,10 @@ func TestNotify_AlertListOrgID(t *testing.T) {
 		{"same organization", base + "?view=all#top", []string{"42", "42"}, list + "?orgId=42&view=all#top"},
 		{"replace existing ID", base + "?orgId=1", []string{"42"}, list + "?orgId=42"},
 		{"no organization", base, []string{""}, list},
-		{"mixed organizations", base, []string{"42", "7"}, list},
-		{"incomplete group", base, []string{"42", ""}, list},
-		{"zero organization", base, []string{"0"}, list},
+		{"different organization on second alert", base, []string{"42", "7"}, list + "?orgId=42"},
+		{"no organization on second alert", base, []string{"42", ""}, list + "?orgId=42"},
+		{"no organization on first alert", base + "?orgId=1", []string{"", "42"}, list + "?orgId=1"},
+		{"zero organization", base, []string{"0"}, list + "?orgId=0"},
 		{"invalid organization", base, []string{"invalid"}, list},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

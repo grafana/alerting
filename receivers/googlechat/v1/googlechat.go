@@ -70,9 +70,9 @@ func (gcn *Notifier) Notify(ctx context.Context, as ...*types.Alert) (bool, erro
 
 	if !gcn.settings.HideOpenButton {
 		base := *gcn.tmpl.ExternalURL
-		if id, ok := commonOrgID(data.Alerts); ok {
+		if len(data.Alerts) > 0 && data.Alerts[0].OrgID != nil {
 			query := base.Query()
-			query.Set("orgId", strconv.FormatInt(id, 10))
+			query.Set("orgId", strconv.FormatInt(*data.Alerts[0].OrgID, 10))
 			base.RawQuery = query.Encode()
 		}
 		ruleURL := receivers.JoinURLPath(base.String(), "/alerting/list", l)
@@ -158,20 +158,6 @@ func (gcn *Notifier) Notify(ctx context.Context, as ...*types.Alert) (bool, erro
 
 func (gcn *Notifier) SendResolved() bool {
 	return !gcn.GetDisableResolveMessage()
-}
-
-// The card has one button for the whole group. Only select an organization
-// when every alert identifies the same one.
-func commonOrgID(alerts templates.ExtendedAlerts) (int64, bool) {
-	var id int64
-	for i := range alerts {
-		org := alerts[i].OrgID
-		if org == nil || *org <= 0 || (i > 0 && *org != id) {
-			return 0, false
-		}
-		id = *org
-	}
-	return id, len(alerts) > 0
 }
 
 func (gcn *Notifier) isURLAbsolute(urlToCheck string, l log.Logger) bool {
