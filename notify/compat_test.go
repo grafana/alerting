@@ -12,6 +12,7 @@ import (
 	"github.com/grafana/alerting/definition/compat"
 	"github.com/grafana/alerting/models"
 	"github.com/grafana/alerting/notify/notifytest"
+	"github.com/grafana/alerting/receivers"
 	"github.com/grafana/alerting/receivers/email"
 	email_v0mimir1 "github.com/grafana/alerting/receivers/email/v0mimir1"
 	"github.com/grafana/alerting/receivers/schema"
@@ -243,6 +244,20 @@ func TestConfigReceiverToMimirIntegrations(t *testing.T) {
 }
 
 func TestPostableMimirReceiverToPostableGrafanaReceiver(t *testing.T) {
+	t.Run("rejects missing email config before serialization", func(t *testing.T) {
+		legacy := compat.Receiver{
+			Name: "email",
+			EmailConfigs: []*email_v0mimir1.Config{
+				{To: "to@example.com", From: "from@example.com", Smarthost: receivers.HostPort{Host: "smtp.example.com", Port: "587"}},
+				nil,
+			},
+		}
+
+		result, err := PostableMimirReceiverToPostableGrafanaReceiver(legacy)
+		require.EqualError(t, err, "failed to convert v0 receiver to integrations: email [1]: missing config")
+		require.Nil(t, result)
+	})
+
 	t.Run("returns receiver with no integrations when legacy receiver has none", func(t *testing.T) {
 		legacy := compat.Receiver{Name: "test"}
 		result, err := PostableMimirReceiverToPostableGrafanaReceiver(legacy)
