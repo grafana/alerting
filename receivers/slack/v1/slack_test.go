@@ -1168,6 +1168,7 @@ func TestSlackHTTPFailureReason(t *testing.T) {
 		name, contentType, body, want string
 	}{
 		{"incoming webhook", "text/plain", "channel_not_found", "the channel does not exist or is invalid"},
+		{"HTTP status takes precedence", "application/json", `{"ok":false,"error":"internal_error"}`, "failed to send request: internal_error"},
 		{"misleading success", "application/json", `{"ok":true}`, "unexpected 4xx status code: 403"},
 		{"malformed JSON", "application/json", "{", "failed to unmarshal response"},
 	} {

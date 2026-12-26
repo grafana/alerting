@@ -742,8 +742,13 @@ func slackFailureReason(code string) notify.Reason {
 		return notify.GetFailureReasonFromStatusCode(http.StatusTooManyRequests)
 	case "invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive":
 		return notify.GetFailureReasonFromStatusCode(http.StatusUnauthorized)
-	default:
+	case "service_unavailable", "internal_error", "fatal_error":
+		return notify.ServerErrorReason
+	case "missing_scope", "no_permission", "channel_not_found", "not_in_channel",
+		"is_archived", "no_text", "invalid_arguments", "invalid_blocks":
 		return notify.ClientErrorReason
+	default:
+		return notify.DefaultReason
 	}
 }
 

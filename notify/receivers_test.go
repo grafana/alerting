@@ -158,10 +158,25 @@ alertmanager_notifications_failed_total{integration="%s",reason="%s"} 1
 			})
 		}
 	}
-	for code, status := range map[string]int{"ratelimited": 429, "invalid_auth": 401, "channel_not_found": 400} {
+	for code, reason := range map[string]notify.Reason{
+		"ratelimited":         notify.GetFailureReasonFromStatusCode(http.StatusTooManyRequests),
+		"invalid_auth":        notify.GetFailureReasonFromStatusCode(http.StatusUnauthorized),
+		"service_unavailable": notify.ServerErrorReason,
+		"internal_error":      notify.ServerErrorReason,
+		"fatal_error":         notify.ServerErrorReason,
+		"missing_scope":       notify.ClientErrorReason,
+		"no_permission":       notify.ClientErrorReason,
+		"channel_not_found":   notify.ClientErrorReason,
+		"not_in_channel":      notify.ClientErrorReason,
+		"is_archived":         notify.ClientErrorReason,
+		"no_text":             notify.ClientErrorReason,
+		"invalid_arguments":   notify.ClientErrorReason,
+		"invalid_blocks":      notify.ClientErrorReason,
+		"unknown_error":       notify.DefaultReason,
+	} {
 		t.Run("slack/"+code, func(t *testing.T) {
 			body := fmt.Sprintf(`{"ok":false,"error":%q}`, code)
-			checkFailure(t, schema.SlackType, http.StatusOK, body, notify.GetFailureReasonFromStatusCode(status).String())
+			checkFailure(t, schema.SlackType, http.StatusOK, body, reason.String())
 		})
 	}
 }

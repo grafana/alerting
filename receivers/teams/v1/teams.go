@@ -11,7 +11,6 @@ import (
 	"github.com/go-kit/log/level"
 	"github.com/pkg/errors"
 
-	"github.com/prometheus/alertmanager/notify"
 	"github.com/prometheus/alertmanager/types"
 	"github.com/prometheus/common/model"
 
@@ -341,7 +340,7 @@ func validateOfficeWebhookResponse(b []byte, statusCode int) error {
 	// The request succeeded if the response is "1"
 	// https://docs.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/connectors-using?tabs=cURL#send-messages-using-curl-and-powershell
 	if !bytes.Equal(b, []byte("1")) {
-		return notify.NewErrorWithReason(notify.ClientErrorReason, errors.New(string(b)))
+		return errors.New(string(b))
 	}
 	return nil
 }

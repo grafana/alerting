@@ -3,7 +3,7 @@ package v1
 import (
 	"context"
 	"encoding/json"
-	"math/rand"
+	"net/http"
 	"net/url"
 	"testing"
 
@@ -352,11 +352,9 @@ func TestNotify_ExtraData(t *testing.T) {
 }
 
 func TestValidateWebhookResponse(t *testing.T) {
-	require.NoError(t, validateOfficeWebhookResponse([]byte("1"), rand.Int()))
-	err := validateOfficeWebhookResponse([]byte("some error message"), rand.Int())
-	require.Error(t, err)
-	require.Equal(t, "some error message", err.Error())
+	require.NoError(t, validateOfficeWebhookResponse([]byte("1"), http.StatusOK))
+	err := validateOfficeWebhookResponse([]byte("some error message"), http.StatusOK)
+	require.EqualError(t, err, "some error message")
 	var failure *notify.ErrorWithReason
-	require.ErrorAs(t, err, &failure)
-	require.Equal(t, notify.ClientErrorReason, failure.Reason)
+	require.NotErrorAs(t, err, &failure)
 }
