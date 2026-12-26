@@ -233,14 +233,12 @@ func shortenCaption(caption string, parseMode telebot.ParseMode) (string, telebo
 func htmlCaptionText(caption string) string {
 	var text strings.Builder
 	tokens := html.NewTokenizer(strings.NewReader(caption))
-	for {
-		switch tokens.Next() {
-		case html.ErrorToken:
-			return text.String()
-		case html.TextToken:
+	for token := tokens.Next(); token != html.ErrorToken; token = tokens.Next() {
+		if token == html.TextToken {
 			text.Write(tokens.Text())
 		}
 	}
+	return text.String()
 }
 
 type telegramMessage struct {
