@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/go-kit/log"
+	"github.com/prometheus/alertmanager/notify"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -346,6 +347,39 @@ func TestSendWebhookReusesConnectionsWithTLSConfig(t *testing.T) {
 	}
 
 	assert.EqualValues(t, 1, newConnections.Load(), "requests with the same TLS config should reuse an idle connection")
+}
+
+func TestForkedSenderFailureReason(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(nil)
+	require.NoError(t, err)
+	sender := NewForkedSender(client)
+	validationErr := errors.New("unavailable")
+
+	for _, tc := range []struct {
+		name     string
+		validate func([]byte, int) error
+		want     string
+	}{
+		{"status", nil, "webhook response status 503 Service Unavailable"},
+		{"validation", func([]byte, int) error { return validationErr }, "webhook failed validation: unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := sender.SendWebhook(t.Context(), log.NewNopLogger(), &receivers.SendWebhookSettings{
+				URL: server.URL, HTTPMethod: http.MethodGet, Validation: tc.validate,
+			})
+			require.EqualError(t, err, tc.want)
+			if tc.validate != nil {
+				require.ErrorIs(t, err, validationErr)
+			}
+			var failure *notify.ErrorWithReason
+			require.ErrorAs(t, err, &failure)
+			require.Equal(t, notify.ServerErrorReason, failure.Reason)
+		})
+	}
 }
 
 func TestForkedSenderReusesConnections(t *testing.T) {

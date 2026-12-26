@@ -1163,6 +1163,37 @@ func TestNotify_ExtraData(t *testing.T) {
 	require.Contains(t, message.Attachments[0].Text, "customValue2")
 }
 
+func TestSlackHTTPFailureReason(t *testing.T) {
+	for _, tc := range []struct {
+		name, contentType, body, want string
+	}{
+		{"incoming webhook", "text/plain", "channel_not_found", "the channel does not exist or is invalid"},
+		{"HTTP status takes precedence", "application/json", `{"ok":false,"error":"internal_error"}`, "failed to send request: internal_error"},
+		{"misleading success", "application/json", `{"ok":true}`, "unexpected 4xx status code: 403"},
+		{"malformed JSON", "application/json", "{", "failed to unmarshal response"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(server.Close)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL, nil)
+			require.NoError(t, err)
+			_, err = sendSlackMessage(t.Context(), req, log.NewNopLogger())
+			require.ErrorContains(t, err, tc.want)
+			var failure *notify.ErrorWithReason
+			require.ErrorAs(t, err, &failure)
+			require.Equal(t, notify.GetFailureReasonFromStatusCode(http.StatusForbidden), failure.Reason)
+			if tc.body == "{" {
+				var syntaxErr *json.SyntaxError
+				require.ErrorAs(t, err, &syntaxErr)
+			}
+		})
+	}
+}
+
 func TestSendSlackRequest(t *testing.T) {
 	tests := []struct {
 		name        string

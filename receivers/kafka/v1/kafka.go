@@ -189,7 +189,8 @@ func validateKafkaV3Response(rawResponse []byte, statusCode int) error {
 		return err
 	}
 	if response.ErrorCode/100 != 2 {
-		return fmt.Errorf("failed to publish message to Kafka. response: %s", string(rawResponse))
+		err := fmt.Errorf("failed to publish message to Kafka. response: %s", string(rawResponse))
+		return receivers.NewWebhookError(response.ErrorCode, err)
 	}
 	return nil
 }
