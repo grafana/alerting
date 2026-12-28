@@ -53,15 +53,17 @@ var (
 func TestRecord(t *testing.T) {
 	t.Run("write notification history to Loki", func(t *testing.T) {
 		testCases := []struct {
-			name            string
-			retry           bool
-			notificationErr error
-			expected        []lokiclient.Stream
+			name               string
+			retry              bool
+			notificationErr    error
+			notificationReason string
+			expected           []lokiclient.Stream
 		}{
 			{
-				name:            "successful notification",
-				retry:           false,
-				notificationErr: nil,
+				name:               "successful notification with a reason",
+				retry:              false,
+				notificationErr:    nil,
+				notificationReason: "repeat interval elapsed",
 				expected: []lokiclient.Stream{
 					{
 						Stream: map[string]string{
@@ -71,7 +73,7 @@ func TestRecord(t *testing.T) {
 						Values: []lokiclient.Sample{
 							{
 								T:        testNow,
-								V:        `{"schemaVersion":2,"uuid":"00000000-0000-0000-0000-000000000001","ruleUIDs":["testRuleUID"],"folderUIDs":["testFolderUID"],"receiver":"testReceiverName","integration":"testIntegrationName","integrationIdx":42,"groupKey":"testGroupKey","status":"resolved","groupLabels":{"foo":"bar"},"alertCount":1,"retry":false,"duration":1000000000,"pipelineTime":"2025-07-15T16:55:00Z"}`,
+								V:        `{"schemaVersion":2,"uuid":"00000000-0000-0000-0000-000000000001","ruleUIDs":["testRuleUID"],"folderUIDs":["testFolderUID"],"receiver":"testReceiverName","integration":"testIntegrationName","integrationIdx":42,"groupKey":"testGroupKey","status":"resolved","groupLabels":{"foo":"bar"},"alertCount":1,"retry":false,"notificationReason":"repeat interval elapsed","duration":1000000000,"pipelineTime":"2025-07-15T16:55:00Z"}`,
 								Metadata: map[string]string{"uuid": testUUID, "receiver": testReceiverName, "rule_uids": "testRuleUID", "folder_uids": "testFolderUID"},
 							},
 						},
@@ -92,7 +94,7 @@ func TestRecord(t *testing.T) {
 				},
 			},
 			{
-				name:            "failed notification",
+				name:            "failed notification without a reason",
 				retry:           true,
 				notificationErr: errors.New("test notification error"),
 				expected: []lokiclient.Stream{
@@ -133,17 +135,18 @@ func TestRecord(t *testing.T) {
 
 				h := createTestNotificationHistorian(req, writesTotal, writesFailed)
 				h.Record(context.Background(), nfstatus.NotificationHistoryEntry{
-					UUID:            testUUID,
-					Alerts:          testAlerts,
-					GroupKey:        testGroupKey,
-					Retry:           tc.retry,
-					NotificationErr: tc.notificationErr,
-					Duration:        time.Second,
-					ReceiverName:    testReceiverName,
-					IntegrationName: "testIntegrationName",
-					IntegrationIdx:  42,
-					GroupLabels:     testGroupLabels,
-					PipelineTime:    testPipelineTime,
+					UUID:               testUUID,
+					Alerts:             testAlerts,
+					GroupKey:           testGroupKey,
+					Retry:              tc.retry,
+					NotificationErr:    tc.notificationErr,
+					NotificationReason: tc.notificationReason,
+					Duration:           time.Second,
+					ReceiverName:       testReceiverName,
+					IntegrationName:    "testIntegrationName",
+					IntegrationIdx:     42,
+					GroupLabels:        testGroupLabels,
+					PipelineTime:       testPipelineTime,
 				})
 
 				reqBody, err := io.ReadAll(req.LastRequest.Body)
