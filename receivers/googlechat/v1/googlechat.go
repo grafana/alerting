@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/go-kit/log/level"
@@ -68,7 +69,13 @@ func (gcn *Notifier) Notify(ctx context.Context, as ...*types.Alert) (bool, erro
 	}
 
 	if !gcn.settings.HideOpenButton {
-		ruleURL := receivers.JoinURLPath(gcn.tmpl.ExternalURL.String(), "/alerting/list", l)
+		base := *gcn.tmpl.ExternalURL
+		if len(data.Alerts) > 0 && data.Alerts[0].OrgID != nil {
+			query := base.Query()
+			query.Set("orgId", strconv.FormatInt(*data.Alerts[0].OrgID, 10))
+			base.RawQuery = query.Encode()
+		}
+		ruleURL := receivers.JoinURLPath(base.String(), "/alerting/list", l)
 		if gcn.isURLAbsolute(ruleURL, l) {
 			// Add a button widget (link to Grafana).
 			widgets = append(widgets, buttonWidget{
