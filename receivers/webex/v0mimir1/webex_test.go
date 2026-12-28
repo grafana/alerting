@@ -15,6 +15,7 @@ package v0mimir1
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -32,7 +33,32 @@ import (
 
 	httpcfg "github.com/grafana/alerting/http/v0mimir"
 	"github.com/grafana/alerting/receivers"
+	receiversTesting "github.com/grafana/alerting/receivers/testing"
+	"github.com/grafana/alerting/templates"
 )
+
+func TestWebexHTTPErrorReason(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srv.Close)
+
+	settings := fmt.Appendf(nil, `{"api_url":%q,"room_id":"my-room-id"}`, srv.URL)
+	decrypt := receiversTesting.DecryptForTesting(map[string][]byte{
+		"http_config.authorization.credentials": []byte("test-token"),
+	})
+	n, err := Factory.NewNotifier(settings, decrypt, receivers.Metadata{}, receivers.NotifierOpts{
+		Template: &templates.Template{Template: test.CreateTmpl(t)},
+		Logger:   log.NewNopLogger(),
+	})
+	require.NoError(t, err)
+
+	_, err = n.Notify(notify.WithGroupKey(t.Context(), "test"))
+	var reason *notify.ErrorWithReason
+	require.ErrorAs(t, err, &reason)
+	require.Equal(t, "serverError", reason.Reason.String())
+	require.EqualError(t, reason.Err, "unexpected status code 503")
+}
 
 func TestWebexRetry(t *testing.T) {
 	testWebhookURL, err := url.Parse("https://api.ciscospark.com/v1/message")
@@ -81,12 +107,36 @@ func TestWebexTemplating(t *testing.T) {
 			expHeader: "Bearer anewsecret",
 		},
 		{
-			name: "with templating errors, it fails.",
+			name: "with message templating errors, it fails.",
 			cfg: &Config{
 				Message: "{{ ",
 			},
 			commonCfg: &httpcfg.HTTPClientConfig{},
 			errMsg:    "template: :1: unclosed action",
+		},
+		{
+			name: "with a valid roomID set, the roomID is used accordingly.",
+			cfg: &Config{
+				RoomID: "my-room-id",
+			},
+			commonCfg: &httpcfg.HTTPClientConfig{},
+			expJSON:   `{"markdown":"", "roomId":"my-room-id"}`,
+			retry:     false,
+		},
+		{
+			name: "with a valid roomID template, the roomID is used accordingly.",
+			cfg: &Config{
+				RoomID: "{{.GroupLabels.webex_room_id}}",
+			},
+			commonCfg: &httpcfg.HTTPClientConfig{},
+			expJSON:   `{"markdown":"", "roomId":"group-label-room-id"}`,
+			retry:     false,
+		},
+		{
+			name:      "malformed room template omits room ID",
+			cfg:       &Config{RoomID: "{{ "},
+			commonCfg: &httpcfg.HTTPClientConfig{},
+			expJSON:   `{"markdown":""}`,
 		},
 	}
 
@@ -94,11 +144,10 @@ func TestWebexTemplating(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var out []byte
 			var header http.Header
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var err error
-				out, err = io.ReadAll(r.Body)
+			var readErr error
+			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				out, readErr = io.ReadAll(r.Body)
 				header = r.Header.Clone()
-				require.NoError(t, err)
 			}))
 			defer srv.Close()
 			u, _ := url.Parse(srv.URL)
@@ -108,9 +157,10 @@ func TestWebexTemplating(t *testing.T) {
 			notifierWebex, err := New(tt.cfg, test.CreateTmpl(t), log.NewNopLogger())
 			require.NoError(t, err)
 
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			ctx = notify.WithGroupKey(ctx, "1")
+			ctx = notify.WithGroupLabels(ctx, model.LabelSet{"webex_room_id": "group-label-room-id"})
 
 			ok, err := notifierWebex.Notify(ctx, []*types.Alert{
 				{
@@ -137,6 +187,8 @@ func TestWebexTemplating(t *testing.T) {
 
 			if tt.errMsg == "" {
 				require.NoError(t, err)
+				srv.Close()
+				require.NoError(t, readErr)
 				require.Equal(t, tt.expHeader, header.Get("Authorization"))
 				require.JSONEq(t, tt.expJSON, string(out))
 			} else {

@@ -115,8 +115,7 @@ func TestMSTeamsTemplating(t *testing.T) {
 			pd, err := New(tc.cfg, test.CreateTmpl(t), log.NewNopLogger())
 			require.NoError(t, err)
 
-			ctx := context.Background()
-			ctx = notify.WithGroupKey(ctx, "1")
+			ctx := notify.WithGroupKey(t.Context(), "1")
 
 			ok, err := pd.Notify(ctx, []*types.Alert{
 				{
@@ -149,6 +148,7 @@ func TestNotifier_Notify_WithReason(t *testing.T) {
 		expectedBody    string
 		noError         bool
 		isResolved      bool
+		noAlerts        bool
 		expectRetry     bool
 	}{
 		{
@@ -156,46 +156,13 @@ func TestNotifier_Notify_WithReason(t *testing.T) {
 			statusCode:      http.StatusOK,
 			responseContent: "",
 			expectedBody: `{
-				"attachments": [
-					{
-						"content": {
-							"body": [
-								{
-									"color":"attention",
-									"size":"large",
-									"text":"",
-									"type":"TextBlock",
-									"weight":"bolder",
-									"wrap":true
-								},
-								{
-									"text":"",
-									"type":"TextBlock",
-									"wrap":true
-								},
-								{
-									"actions":[
-										{
-											"title":"View URL",
-											"type":"Action.OpenUrl",
-											"url":"http://am"
-										}
-									],
-									"type":"ActionSet"
-								}
-							],
-							"$schema":"http://adaptivecards.io/schemas/adaptive-card.json",
-							"msTeams": {
-								"width": "Full"
-							},
-							"type":"AdaptiveCard",
-							"version":"1.4"
-						},
-						"contentType":"application/vnd.microsoft.card.adaptive"
-					}
-				],
-				"type":"message"
-	        }`,
+				"@context": "http://schema.org/extensions",
+				"type": "MessageCard",
+				"title": "Title: firing",
+				"summary": "Summary: firing",
+				"text": "Text: firing",
+				"themeColor": "8C1A1A"
+			}`,
 			noError: true,
 		},
 		{
@@ -204,46 +171,27 @@ func TestNotifier_Notify_WithReason(t *testing.T) {
 			isResolved:      true,
 			responseContent: "",
 			expectedBody: `{
-				"attachments": [
-					{
-						"content": {
-							"body": [
-								{
-									"color":"good",
-									"size":"large",
-									"text":"",
-									"type":"TextBlock",
-									"weight":"bolder",
-									"wrap":true
-								},
-								{
-									"text":"",
-									"type":"TextBlock",
-									"wrap":true
-								},
-								{
-									"actions":[
-										{
-											"title":"View URL",
-											"type":"Action.OpenUrl",
-											"url":"http://am"
-										}
-									],
-									"type":"ActionSet"
-								}
-							],
-							"$schema":"http://adaptivecards.io/schemas/adaptive-card.json",
-							"msTeams": {
-								"width": "Full"
-							},
-							"type":"AdaptiveCard",
-							"version":"1.4"
-						},
-						"contentType":"application/vnd.microsoft.card.adaptive"
-					}
-				],
-				"type":"message"
-	        }`,
+				"@context": "http://schema.org/extensions",
+				"type": "MessageCard",
+				"title": "Title: resolved",
+				"summary": "Summary: resolved",
+				"text": "Text: resolved",
+				"themeColor": "2DC72D"
+			}`,
+			noError: true,
+		},
+		{
+			name:       "Empty alert group is resolved",
+			statusCode: http.StatusOK,
+			noAlerts:   true,
+			expectedBody: `{
+				"@context": "http://schema.org/extensions",
+				"type": "MessageCard",
+				"title": "Title: resolved",
+				"summary": "Summary: resolved",
+				"text": "Text: resolved",
+				"themeColor": "2DC72D"
+			}`,
 			noError: true,
 		},
 		{
@@ -268,6 +216,9 @@ func TestNotifier_Notify_WithReason(t *testing.T) {
 				&Config{
 					WebhookURL: &receivers.SecretURL{URL: testWebhookURL},
 					HTTPConfig: &httpcfg.HTTPClientConfig{},
+					Title:      "Title: {{ .Status }}",
+					Summary:    "Summary: {{ .Status }}",
+					Text:       "Text: {{ .Status }}",
 				},
 				test.CreateTmpl(t),
 				log.NewNopLogger(),
@@ -288,21 +239,22 @@ func TestNotifier_Notify_WithReason(t *testing.T) {
 
 				return result, nil
 			}
-			ctx := context.Background()
-			ctx = notify.WithGroupKey(ctx, "1")
+			ctx := notify.WithGroupKey(t.Context(), "1")
 
-			alert1 := &types.Alert{
-				Alert: model.Alert{
-					StartsAt: time.Now(),
-				},
-			}
-			if tt.isResolved {
-				alert1.EndsAt = time.Now()
-			} else {
-				alert1.EndsAt = time.Now().Add(time.Hour)
+			var alerts []*types.Alert
+			if !tt.noAlerts {
+				now := time.Now()
+				alert1 := &types.Alert{Alert: model.Alert{
+					StartsAt: now.Add(-time.Hour),
+					EndsAt:   now.Add(time.Hour),
+				}}
+				if tt.isResolved {
+					alert1.EndsAt = now.Add(-time.Minute)
+				}
+				alerts = append(alerts, alert1)
 			}
 
-			shouldRetry, err := notifier.Notify(ctx, alert1)
+			shouldRetry, err := notifier.Notify(ctx, alerts...)
 
 			require.Equal(t, tt.expectRetry, shouldRetry)
 
