@@ -1310,6 +1310,42 @@ func TestLokiReader_Query_RangeCounts(t *testing.T) {
 			},
 		},
 		{
+			name: "range_counts limits whole series by total and breaks ties by label",
+			query: Query{
+				Type:    &queryTypeRangeCounts,
+				GroupBy: &QueryGroupBy{Receiver: true},
+				Limit:   int64Ptr(1),
+			},
+			lokiResponse: lokiclient.MetricsRangeQueryRes{
+				Data: lokiclient.MetricsRangeQueryData{
+					Result: []lokiclient.MetricRangeSample{
+						makeRangeSample(map[string]string{"receiver": "chat"}, [][2]any{{60, "9"}}),
+						makeRangeSample(map[string]string{"receiver": "pager"}, [][2]any{{60, "10"}}),
+						makeRangeSample(map[string]string{"receiver": "email"}, [][2]any{{60, "4"}, {120, "6"}}),
+					},
+				},
+			},
+			validateFn: func(t *testing.T, result QueryResult) {
+				require.Len(t, result.Counts, 1)
+				assert.Equal(t, stringPtr("email"), result.Counts[0].Receiver)
+				assert.Equal(t, []RangeValue{{Timestamp: 60, Count: 4}, {Timestamp: 120, Count: 6}}, result.Counts[0].Values)
+			},
+		},
+		{
+			name:  "zero limit returns no ungrouped series",
+			query: Query{Type: &queryTypeRangeCounts, Limit: int64Ptr(0)},
+			lokiResponse: lokiclient.MetricsRangeQueryRes{
+				Data: lokiclient.MetricsRangeQueryData{
+					Result: []lokiclient.MetricRangeSample{
+						makeRangeSample(nil, [][2]any{{60, "5"}}),
+					},
+				},
+			},
+			validateFn: func(t *testing.T, result QueryResult) {
+				assert.Empty(t, result.Counts)
+			},
+		},
+		{
 			name: "range_counts query with over max limit",
 			query: Query{
 				Type:  &queryTypeRangeCounts,
@@ -1365,6 +1401,33 @@ func TestLokiReader_Query_RangeCounts(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLokiReader_RangeCountsLimitAfterMerge(t *testing.T) {
+	sample := func(receiver, count string) lokiclient.MetricRangeSample {
+		value, err := json.Marshal(count)
+		require.NoError(t, err)
+		return lokiclient.MetricRangeSample{
+			Metric: map[string]string{"receiver": receiver},
+			Values: []lokiclient.MetricSampleValue{{json.RawMessage("60"), value}},
+		}
+	}
+	// Email ranks second in each batch but first across both.
+	client := &mockLokiClient{}
+	for _, other := range []string{"chat", "pager"} {
+		client.On("MetricsRangeQuery", mock.Anything, mock.Anything, mock.Anything, mock.Anything, int64(1), mock.Anything).
+			Return(lokiclient.MetricsRangeQueryRes{
+				Data: lokiclient.MetricsRangeQueryData{
+					Result: []lokiclient.MetricRangeSample{sample(other, "7"), sample("email", "5")},
+				},
+			}, nil).Once()
+	}
+	reader := &LokiReader{client: client, logger: &logging.NoOpLogger{}}
+	got, err := reader.runMetricsRangeQuery(context.Background(), []string{"batch1", "batch2"}, time.Unix(0, 0), time.Unix(120, 0), 1, time.Minute, QueryGroupBy{Receiver: true})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, stringPtr("email"), got[0].Receiver)
+	assert.Equal(t, []RangeValue{{Timestamp: 60, Count: 10}}, got[0].Values)
 }
 
 func TestBuildMetricsRangeQuery(t *testing.T) {
