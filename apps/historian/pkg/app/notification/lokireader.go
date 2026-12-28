@@ -463,7 +463,7 @@ func defaultStep(from, to time.Time) time.Duration {
 //
 // Results from multiple batches are aggregated by label set: the RuleUID group-by
 // path via explodeRuleUIDRangeCounts, all other group-bys via mergeRangeCounts. A
-// single batch (the common case) is returned unchanged.
+// single non-rule batch is returned unchanged when it fits within the limit.
 func (h *LokiReader) runMetricsRangeQuery(ctx context.Context, logqlInners []string, from, to time.Time, limit int64, step time.Duration, groupBy QueryGroupBy) ([]Count, error) {
 	rangeCounts := make([]Count, 0)
 	for _, logqlInner := range logqlInners {
@@ -490,12 +490,17 @@ func (h *LokiReader) runMetricsRangeQuery(ctx context.Context, logqlInners []str
 		// individual time series, aggregate the per-timestamp values (merging
 		// batches), and apply client-side topk. This mirrors the instant counts path
 		// (explodeRuleUIDCounts).
-		rangeCounts = explodeRuleUIDRangeCounts(rangeCounts, limit)
+		return explodeRuleUIDRangeCounts(rangeCounts, limit), nil
 	case len(logqlInners) > 1:
 		// Multiple folder batches were queried; merge their per-batch time series.
 		rangeCounts = mergeRangeCounts(rangeCounts)
 	}
 
+	// Rank complete series only after combining all batches. A receiver can
+	// fall outside the top k in every batch and still rank first overall.
+	if int64(len(rangeCounts)) > limit {
+		rangeCounts = topRangeCounts(rangeCounts, limit)
+	}
 	return rangeCounts, nil
 }
 
@@ -579,14 +584,6 @@ func explodeRuleUIDRangeCounts(counts []Count, limit int64) []Count {
 		}
 	}
 
-	total := func(values []RangeValue) int64 {
-		var sum int64
-		for _, v := range values {
-			sum += v.Count
-		}
-		return sum
-	}
-
 	result := make([]Count, 0, len(aggregated))
 	for _, agg := range aggregated {
 		values := make([]RangeValue, 0, len(agg.values))
@@ -599,6 +596,22 @@ func explodeRuleUIDRangeCounts(counts []Count, limit int64) []Count {
 		c := agg.count
 		c.Values = values
 		result = append(result, c)
+	}
+
+	return topRangeCounts(result, limit)
+}
+
+func topRangeCounts(result []Count, limit int64) []Count {
+	if limit <= 0 {
+		return result[:0]
+	}
+
+	total := func(values []RangeValue) int64 {
+		var sum int64
+		for _, v := range values {
+			sum += v.Count
+		}
+		return sum
 	}
 
 	// Sort by total count descending, breaking ties deterministically so the
