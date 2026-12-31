@@ -332,17 +332,19 @@ func (d Notifier) buildRequest(url string, body []byte, attachments []*discordAt
 		return nil, err
 	}
 
+	fileIndex := 0
 	for _, a := range attachments {
-		if len(a.content) > 0 { // We have an image to upload.
-			part, err := w.CreateFormFile("", a.name)
-			if err != nil {
-				return nil, err
-			}
-			_, err = part.Write(a.content)
-			if err != nil {
-				return nil, err
-			}
+		if len(a.content) == 0 {
+			continue // URL-only images do not have a file part.
 		}
+		part, err := w.CreateFormFile(fmt.Sprintf("files[%d]", fileIndex), a.name)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := part.Write(a.content); err != nil {
+			return nil, err
+		}
+		fileIndex++
 	}
 
 	if err := w.Close(); err != nil {

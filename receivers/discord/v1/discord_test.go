@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand"
 	"mime"
 	"mime/multipart"
@@ -836,6 +837,63 @@ Silence: http://localhost/alerting/silence/new?alertmanager=grafana&matcher=aler
 			}
 		})
 	}
+
+	t.Run("only uploaded images consume file indexes", func(t *testing.T) {
+		secondUpload := images.ImageContent{Name: "test-image-3.jpg", Content: []byte("other test bytes")}
+		provider := images.NewTokenProvider(images.NewFakeTokenStoreFromImages(map[string]*images.Image{
+			"first-upload":  &imageWithoutURL,
+			"hosted-image":  &imageWithURL,
+			"second-upload": {RawData: func(context.Context) (images.ImageContent, error) { return secondUpload, nil }},
+		}), log.NewNopLogger())
+		alerts := make([]*types.Alert, 0, 3)
+		for _, token := range []string{"first-upload", "hosted-image", "second-upload"} {
+			alerts = append(alerts, &types.Alert{Alert: model.Alert{
+				Labels:      model.LabelSet{"alertname": model.LabelValue(token)},
+				Annotations: model.LabelSet{models.ImageTokenAnnotation: model.LabelValue(token)},
+			}})
+		}
+
+		webhookSender := receivers.MockNotificationService()
+		dn := &Notifier{
+			Base:       receivers.NewBase(receivers.Metadata{}, log.NewNopLogger()),
+			ns:         webhookSender,
+			tmpl:       tmpl,
+			settings:   Config{Title: templates.DefaultMessageTitleEmbed, Message: templates.DefaultMessageEmbed, WebhookURL: "http://localhost"},
+			images:     provider,
+			appVersion: appVersion,
+		}
+		ctx := notify.WithGroupKey(t.Context(), "alertname")
+		ctx = notify.WithGroupLabels(ctx, model.LabelSet{"alertname": ""})
+		ok, err := dn.Notify(ctx, alerts...)
+		require.NoError(t, err)
+		require.True(t, ok)
+
+		mediaType, params, err := mime.ParseMediaType(webhookSender.Webhook.ContentType)
+		require.NoError(t, err)
+		require.Equal(t, "multipart/form-data", mediaType)
+		reader := multipart.NewReader(strings.NewReader(webhookSender.Webhook.Body), params["boundary"])
+		part, err := reader.NextPart()
+		require.NoError(t, err)
+		require.Equal(t, "payload_json", part.FormName())
+		var message discordMessage
+		require.NoError(t, json.NewDecoder(part).Decode(&message))
+		require.Len(t, message.Embeds, 4)
+		require.Equal(t, imageWithURL.URL, message.Embeds[2].Image.URL)
+
+		for i, upload := range []images.ImageContent{imageWithoutURLContent, secondUpload} {
+			part, err := reader.NextPart()
+			require.NoError(t, err)
+			require.Equal(t, fmt.Sprintf("files[%d]", i), part.FormName())
+			require.Equal(t, upload.Name, part.FileName())
+			content, err := io.ReadAll(part)
+			require.NoError(t, err)
+			require.Equal(t, upload.Content, content)
+		}
+		require.Equal(t, "attachment://"+imageWithoutURLContent.Name, message.Embeds[1].Image.URL)
+		require.Equal(t, "attachment://"+secondUpload.Name, message.Embeds[3].Image.URL)
+		_, err = reader.NextPart()
+		require.ErrorIs(t, err, io.EOF)
+	})
 
 	t.Run("embed quota should be considered", func(tt *testing.T) {
 		config := Config{
