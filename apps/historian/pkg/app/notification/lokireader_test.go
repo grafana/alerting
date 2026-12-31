@@ -128,6 +128,31 @@ func TestLokiReader_Query(t *testing.T) {
 	}
 }
 
+func TestLokiReader_Query_ExactFiltersWithReceiverAndFolder(t *testing.T) {
+	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(time.Hour)
+	limit := int64(1)
+	logql := `{from="notify-history-events"} | folder_uids =~ "(^|.*,)(folderA|folderB)($|,.*)" | receiver = "email-receiver" | json` +
+		` | groupKey = "group-key" | integration = "email" | integrationIdx = "0"`
+	mockClient := &mockLokiClient{}
+	mockClient.On("RangeQuery", mock.Anything, logql, from.UnixNano(), to.UnixNano(), limit).
+		Return(lokiclient.QueryRes{}, nil).Once()
+	reader := &LokiReader{client: mockClient, logger: &logging.NoOpLogger{}}
+
+	_, err := reader.Query(context.Background(), Query{
+		From:             &from,
+		To:               &to,
+		Limit:            &limit,
+		Receiver:         stringPtr("email-receiver"),
+		GroupKey:         stringPtr("group-key"),
+		Integration:      stringPtr("email"),
+		IntegrationIndex: int64Ptr(0),
+	}, testFilter("folderA", "folderB"))
+
+	require.NoError(t, err)
+	mockClient.AssertExpectations(t)
+}
+
 func TestBuildQuery(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -165,6 +190,38 @@ func TestBuildQuery(t *testing.T) {
 				Receiver: stringPtr("email-receiver"),
 			},
 			expected: fmt.Sprintf(`{%s=%q} | rule_uids =~ "(^|.*,)test-rule-uid($|,.*)" | receiver = "email-receiver" | json`,
+				historian.LabelFrom, historian.LabelFromValue),
+		},
+		{
+			name: "query with literal group key filter only",
+			query: Query{
+				GroupKey: stringPtr(`{}:{alertname="Disk .+[full]\host"}`),
+			},
+			expected: fmt.Sprintf(`{%s=%q} | json | groupKey = "{}:{alertname=\"Disk .+[full]\\host\"}"`,
+				historian.LabelFrom, historian.LabelFromValue),
+		},
+		{
+			name: "query with literal integration filter only",
+			query: Query{
+				Integration: stringPtr(`webhook "A"\B`),
+			},
+			expected: fmt.Sprintf(`{%s=%q} | json | integration = "webhook \"A\"\\B"`,
+				historian.LabelFrom, historian.LabelFromValue),
+		},
+		{
+			name: "query with zero integration index filter only",
+			query: Query{
+				IntegrationIndex: int64Ptr(0),
+			},
+			expected: fmt.Sprintf(`{%s=%q} | json | integrationIdx = "0"`,
+				historian.LabelFrom, historian.LabelFromValue),
+		},
+		{
+			name: "query with positive integration index filter only",
+			query: Query{
+				IntegrationIndex: int64Ptr(2),
+			},
+			expected: fmt.Sprintf(`{%s=%q} | json | integrationIdx = "2"`,
 				historian.LabelFrom, historian.LabelFromValue),
 		},
 		{

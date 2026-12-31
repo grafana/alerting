@@ -159,11 +159,29 @@ var appManifestData = app.ManifestData{
 																		},
 																	},
 																},
+																"groupKey": {
+																	SchemaProps: spec.SchemaProps{
+																		Type:        []string{"string"},
+																		Description: "GroupKey optionally filters notification attempts by exact dispatcher group key.",
+																	},
+																},
 																"groupLabels": {
 																	SchemaProps: spec.SchemaProps{
 
 																		Description: "GroupLabels optionally filters the entries by matching group labels.",
 																		Ref:         spec.MustCreateRef("#/components/schemas/createNotificationqueryMatchers"),
+																	},
+																},
+																"integration": {
+																	SchemaProps: spec.SchemaProps{
+																		Type:        []string{"string"},
+																		Description: "Integration optionally filters notification attempts by exact integration name.",
+																	},
+																},
+																"integrationIndex": {
+																	SchemaProps: spec.SchemaProps{
+																		Type:        []string{"integer"},
+																		Description: "IntegrationIndex optionally filters notification attempts by integration index, including zero.",
 																	},
 																},
 																"labels": {

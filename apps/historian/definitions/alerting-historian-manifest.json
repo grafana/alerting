@@ -179,9 +179,21 @@
                                                         },
                                                         "additionalProperties": false
                                                     },
+                                                    "groupKey": {
+                                                        "description": "GroupKey optionally filters notification attempts by exact dispatcher group key.",
+                                                        "type": "string"
+                                                    },
                                                     "groupLabels": {
                                                         "description": "GroupLabels optionally filters the entries by matching group labels.",
                                                         "$ref": "#/components/schemas/createNotificationqueryMatchers"
+                                                    },
+                                                    "integration": {
+                                                        "description": "Integration optionally filters notification attempts by exact integration name.",
+                                                        "type": "string"
+                                                    },
+                                                    "integrationIndex": {
+                                                        "description": "IntegrationIndex optionally filters notification attempts by integration index, including zero.",
+                                                        "type": "integer"
                                                     },
                                                     "labels": {
                                                         "description": "Labels optionally filters the entries by matching alert labels.",
