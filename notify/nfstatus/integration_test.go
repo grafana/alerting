@@ -5,11 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-kit/log"
+	"github.com/prometheus/alertmanager/featurecontrol"
+	"github.com/prometheus/alertmanager/nflog"
+	"github.com/prometheus/alertmanager/nflog/nflogpb"
 	"github.com/prometheus/alertmanager/notify"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/common/promslog"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 
 	alertingModels "github.com/grafana/alerting/models"
 	"github.com/grafana/alerting/receivers"
@@ -161,6 +168,74 @@ func TestIntegrationWithNotificationHistorian(t *testing.T) {
 		PipelineTime:    testPipelineTime,
 	}
 	assert.Equal(t, expected, actual)
+}
+
+type notifierFunc func(context.Context, ...*types.Alert) (NotifyInfo, bool, error)
+
+func (f notifierFunc) Notify(ctx context.Context, alerts ...*types.Alert) (NotifyInfo, bool, error) {
+	return f(ctx, alerts...)
+}
+
+func TestIntegrationRecordsDispatchReasonOnEachAttempt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		deliveryErr := errors.New("temporary delivery error")
+		notifyCalls := 0
+		notifier := notifierFunc(func(context.Context, ...*types.Alert) (NotifyInfo, bool, error) {
+			notifyCalls++
+			if notifyCalls == 1 {
+				return NotifyInfo{}, true, deliveryErr
+			}
+			return NotifyInfo{}, false, nil
+		})
+		historian := &mockNotificationHistorian{}
+		historian.On("Record", mock.Anything, mock.Anything).Twice()
+		integration := NewIntegration(notifier, &fakeResolvedSender{}, "integration", 0, "receiver", historian, log.NewNopLogger()).Integration()
+		receiver := &nflogpb.Receiver{GroupName: "receiver", Integration: "integration"}
+		notificationLog, err := nflog.New(nflog.Options{Retention: 24 * time.Hour})
+		require.NoError(t, err)
+		pipeline := notify.MultiStage{
+			notify.NewDedupStage(integration, notificationLog, receiver),
+			notify.NewRetryStage(integration, receiver.GroupName, notify.NewMetrics(prometheus.NewRegistry(), featurecontrol.NoopFlags{})),
+			notify.NewSetNotifiesStage(notificationLog, receiver),
+		}
+		logger := promslog.NewNopLogger()
+		pipelineTime := time.Now()
+		labels := model.LabelSet{"alertname": "Alert1"}
+		alert := &types.Alert{Alert: model.Alert{Labels: labels, StartsAt: pipelineTime}}
+		ctx := notify.WithReceiverName(t.Context(), receiver.GroupName)
+		ctx = notify.WithGroupLabels(ctx, labels)
+		ctx = notify.WithGroupKey(ctx, "group")
+		ctx = notify.WithRepeatInterval(ctx, time.Hour)
+
+		_, _, err = pipeline.Exec(notify.WithNow(ctx, pipelineTime), logger, alert)
+		require.NoError(t, err)
+		synctest.Wait()
+
+		require.Len(t, historian.Calls, 2)
+		first := historian.Calls[0].Arguments.Get(1).(NotificationHistoryEntry)
+		second := historian.Calls[1].Arguments.Get(1).(NotificationHistoryEntry)
+		if !first.Retry {
+			first, second = second, first
+		}
+		assert.NotEqual(t, first.UUID, second.UUID)
+		assert.True(t, first.Retry)
+		assert.ErrorIs(t, first.NotificationErr, deliveryErr)
+		assert.False(t, second.Retry)
+		assert.NoError(t, second.NotificationErr)
+		for _, attempt := range []NotificationHistoryEntry{first, second} {
+			assert.Equal(t, "first notification", attempt.NotificationReason)
+			assert.Equal(t, pipelineTime, attempt.PipelineTime)
+		}
+
+		suppressed, alerts, err := pipeline.Exec(notify.WithNow(ctx, time.Now()), logger, alert)
+		require.NoError(t, err)
+		require.Empty(t, alerts)
+		reason, ok := notify.NotificationReason(suppressed)
+		assert.True(t, ok)
+		assert.Equal(t, notify.ReasonDoNotNotify, reason)
+		synctest.Wait()
+		assert.Len(t, historian.Calls, 2)
+	})
 }
 
 func TestIntegrationSkipsHistorianForTestNotification(t *testing.T) {

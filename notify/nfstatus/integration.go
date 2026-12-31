@@ -25,17 +25,18 @@ type NotificationHistoryAlert struct {
 }
 
 type NotificationHistoryEntry struct {
-	UUID            string
-	Alerts          []NotificationHistoryAlert
-	GroupKey        string
-	Retry           bool
-	NotificationErr error
-	Duration        time.Duration
-	ReceiverName    string
-	IntegrationName string
-	IntegrationIdx  int
-	GroupLabels     model.LabelSet
-	PipelineTime    time.Time
+	UUID               string
+	Alerts             []NotificationHistoryAlert
+	GroupKey           string
+	Retry              bool
+	NotificationErr    error
+	NotificationReason string
+	Duration           time.Duration
+	ReceiverName       string
+	IntegrationName    string
+	IntegrationIdx     int
+	GroupLabels        model.LabelSet
+	PipelineTime       time.Time
 }
 
 func (e NotificationHistoryEntry) Validate() error {
@@ -241,6 +242,10 @@ func (n *statusCaptureNotifier) recordNotificationHistory(ctx context.Context, a
 		IntegrationIdx:  n.integrationIdx,
 		GroupLabels:     groupLabels,
 		PipelineTime:    pipelineTime,
+	}
+
+	if reason, ok := notify.NotificationReason(ctx); ok {
+		entry.NotificationReason = reason.String()
 	}
 
 	if validationErr := entry.Validate(); validationErr != nil {

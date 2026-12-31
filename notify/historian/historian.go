@@ -34,21 +34,22 @@ const (
 )
 
 type NotificationHistoryLokiEntry struct {
-	SchemaVersion  int               `json:"schemaVersion"`
-	UUID           string            `json:"uuid"`
-	RuleUIDs       []string          `json:"ruleUIDs"`
-	FolderUIDs     []string          `json:"folderUIDs"`
-	Receiver       string            `json:"receiver"`
-	Integration    string            `json:"integration"`
-	IntegrationIdx int               `json:"integrationIdx"`
-	GroupKey       string            `json:"groupKey"`
-	Status         string            `json:"status"`
-	GroupLabels    map[string]string `json:"groupLabels"`
-	AlertCount     int               `json:"alertCount"`
-	Retry          bool              `json:"retry"`
-	Error          string            `json:"error,omitempty"`
-	Duration       int64             `json:"duration"`
-	PipelineTime   time.Time         `json:"pipelineTime"`
+	SchemaVersion      int               `json:"schemaVersion"`
+	UUID               string            `json:"uuid"`
+	RuleUIDs           []string          `json:"ruleUIDs"`
+	FolderUIDs         []string          `json:"folderUIDs"`
+	Receiver           string            `json:"receiver"`
+	Integration        string            `json:"integration"`
+	IntegrationIdx     int               `json:"integrationIdx"`
+	GroupKey           string            `json:"groupKey"`
+	Status             string            `json:"status"`
+	GroupLabels        map[string]string `json:"groupLabels"`
+	AlertCount         int               `json:"alertCount"`
+	Retry              bool              `json:"retry"`
+	NotificationReason string            `json:"notificationReason,omitempty"`
+	Error              string            `json:"error,omitempty"`
+	Duration           int64             `json:"duration"`
+	PipelineTime       time.Time         `json:"pipelineTime"`
 }
 
 type NotificationHistoryLokiEntryAlert struct {
@@ -193,21 +194,22 @@ func (h *NotificationHistorian) prepareStreams(nhe nfstatus.NotificationHistoryE
 	folderUIDs := slices.Sorted(maps.Keys(folderUIDsMap))
 
 	entry := NotificationHistoryLokiEntry{
-		SchemaVersion:  SchemaVersion,
-		UUID:           nhe.UUID,
-		RuleUIDs:       ruleUIDs,
-		FolderUIDs:     folderUIDs,
-		Receiver:       nhe.ReceiverName,
-		Integration:    nhe.IntegrationName,
-		IntegrationIdx: nhe.IntegrationIdx,
-		Status:         string(types.Alerts(as...).StatusAt(now)),
-		GroupKey:       nhe.GroupKey,
-		GroupLabels:    prepareLabels(nhe.GroupLabels),
-		AlertCount:     len(nhe.Alerts),
-		Retry:          nhe.Retry,
-		Error:          notificationErrStr,
-		Duration:       int64(nhe.Duration),
-		PipelineTime:   nhe.PipelineTime,
+		SchemaVersion:      SchemaVersion,
+		UUID:               nhe.UUID,
+		RuleUIDs:           ruleUIDs,
+		FolderUIDs:         folderUIDs,
+		Receiver:           nhe.ReceiverName,
+		Integration:        nhe.IntegrationName,
+		IntegrationIdx:     nhe.IntegrationIdx,
+		Status:             string(types.Alerts(as...).StatusAt(now)),
+		GroupKey:           nhe.GroupKey,
+		GroupLabels:        prepareLabels(nhe.GroupLabels),
+		AlertCount:         len(nhe.Alerts),
+		Retry:              nhe.Retry,
+		NotificationReason: nhe.NotificationReason,
+		Error:              notificationErrStr,
+		Duration:           int64(nhe.Duration),
+		PipelineTime:       nhe.PipelineTime,
 	}
 
 	entryJSON, err := json.Marshal(entry)
