@@ -196,6 +196,12 @@ func TestSendWebhook(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorContains(t, err, "400 Bad Request")
 	require.ErrorContains(t, err, "Invalid routing key")
+
+	// The error carries the status code and body, so callers can decide whether to retry.
+	var statusErr *receivers.WebhookStatusError
+	require.ErrorAs(t, err, &statusErr)
+	require.Equal(t, http.StatusBadRequest, statusErr.StatusCode)
+	require.Equal(t, "Invalid routing key", string(statusErr.Body))
 }
 
 func TestSendWebhookReusesConnections(t *testing.T) {
