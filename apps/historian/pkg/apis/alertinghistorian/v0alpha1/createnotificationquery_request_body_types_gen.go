@@ -61,6 +61,12 @@ type CreateNotificationqueryRequestBody struct {
 	Step *int64 `json:"step,omitempty"`
 	// Receiver optionally filters the entries by receiver title (contact point).
 	Receiver *string `json:"receiver,omitempty"`
+	// GroupKey optionally filters notification attempts by exact dispatcher group key.
+	GroupKey *string `json:"groupKey,omitempty"`
+	// Integration optionally filters notification attempts by exact integration name.
+	Integration *string `json:"integration,omitempty"`
+	// IntegrationIndex optionally filters notification attempts by integration index, including zero.
+	IntegrationIndex *int64 `json:"integrationIndex,omitempty"`
 	// Status optionally filters the entries to only either firing or resolved.
 	Status *CreateNotificationqueryRequestNotificationStatus `json:"status,omitempty"`
 	// Outcome optionally filters the entries to only either successful or failed attempts.

@@ -22,6 +22,12 @@ import (
 	step?: int64
 	// Receiver optionally filters the entries by receiver title (contact point).
 	receiver?: string
+	// GroupKey optionally filters notification attempts by exact dispatcher group key.
+	groupKey?: string
+	// Integration optionally filters notification attempts by exact integration name.
+	integration?: string
+	// IntegrationIndex optionally filters notification attempts by integration index, including zero.
+	integrationIndex?: int
 	// Status optionally filters the entries to only either firing or resolved.
 	status?: #NotificationStatus
 	// Outcome optionally filters the entries to only either successful or failed attempts.

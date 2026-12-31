@@ -181,17 +181,70 @@ func TestIntegration_NotificationRBAC(t *testing.T) {
 		// mixed notification (its rule-B alert line, in folder B, is filtered out).
 		assert.Equal(t, 3, seen)
 	})
+
+	t.Run("exact notification filters apply before the entry limit and preserve folder access", func(t *testing.T) {
+		receiver := "Exact " + suffix
+		alertname := "ExactGroup" + suffix
+		groupKey := `{}/{alertname="` + alertname + `"}`
+		integration := "webhook"
+		index := int64(0)
+		limit := int64(3)
+
+		exactSeed := []notif{
+			{uuid: "folder-b", ruleUIDs: []string{ruleB}, folderUIDs: []string{folderB}},
+			{uuid: "other-group", alertname: alertname + "Other"},
+			{uuid: "other-integration", integration: "email"},
+			{uuid: "other-index", integrationIndex: 1},
+			{uuid: "resolved", status: "resolved"},
+			{uuid: "firing"},
+			{uuid: "failed", retry: true, errStr: "boom"},
+		}
+		for i := range exactSeed {
+			n := &exactSeed[i]
+			n.uuid += "-" + suffix
+			n.receiver = receiver
+			if n.ruleUIDs == nil {
+				n.ruleUIDs = []string{ruleA}
+				n.folderUIDs = []string{folderA}
+			}
+			if n.alertname == "" {
+				n.alertname = alertname
+			}
+			if n.status == "" {
+				n.status = "firing"
+			}
+		}
+		pushSeed(t, lokiURL, tenant, exactSeed)
+		require.Eventually(t, func() bool {
+			res, err := reader.Query(context.Background(), Query{Receiver: &receiver}, newRuleFilter(folderUniverse))
+			return err == nil && len(res.Entries) == len(exactSeed)
+		}, 20*time.Second, 250*time.Millisecond, "exact-filter fixtures never became queryable")
+
+		q := Query{Receiver: &receiver, GroupKey: &groupKey, Integration: &integration, IntegrationIndex: &index, Limit: &limit}
+		entries := doQuery(t, newN(ruleUIDSet{folderA: {}}), q).Entries
+		require.Equal(t, []string{"resolved-" + suffix, "firing-" + suffix, "failed-" + suffix}, entryUUIDs(entries))
+		assert.Equal(t, v0alpha1.CreateNotificationqueryNotificationStatusResolved, entries[0].Status)
+		assert.Equal(t, OutcomeSuccess, entries[1].Outcome)
+		assert.Equal(t, OutcomeError, entries[2].Outcome)
+		assert.True(t, entries[2].Retry)
+
+		entries = doQuery(t, newN(ruleUIDSet{folderB: {}}), q).Entries
+		assert.Equal(t, []string{"folder-b-" + suffix}, entryUUIDs(entries))
+	})
 }
 
 // notif is a synthetic notification-history record to seed into Loki.
 type notif struct {
-	uuid       string
-	ruleUIDs   []string
-	folderUIDs []string
-	receiver   string
-	status     string
-	errStr     string
-	alertname  string
+	uuid             string
+	ruleUIDs         []string
+	folderUIDs       []string
+	receiver         string
+	integration      string
+	integrationIndex int
+	status           string
+	retry            bool
+	errStr           string
+	alertname        string
 }
 
 // pushSeed writes the given notifications to Loki in the exact stream/metadata
@@ -209,21 +262,27 @@ func pushSeed(t testing.TB, lokiURL, tenant string, notifs []notif) {
 
 	for _, n := range notifs {
 		ts := nextTS()
+		integration := n.integration
+		if integration == "" {
+			integration = "webhook"
+		}
 
 		entry := historian.NotificationHistoryLokiEntry{
-			SchemaVersion: historian.SchemaVersion,
-			UUID:          n.uuid,
-			RuleUIDs:      n.ruleUIDs,
-			FolderUIDs:    n.folderUIDs,
-			Receiver:      n.receiver,
-			Integration:   "webhook",
-			GroupKey:      "{}/{alertname=\"" + n.alertname + "\"}",
-			Status:        n.status,
-			GroupLabels:   map[string]string{"alertname": n.alertname},
-			AlertCount:    len(n.ruleUIDs),
-			Error:         n.errStr,
-			Duration:      1_000_000,
-			PipelineTime:  ts,
+			SchemaVersion:  historian.SchemaVersion,
+			UUID:           n.uuid,
+			RuleUIDs:       n.ruleUIDs,
+			FolderUIDs:     n.folderUIDs,
+			Receiver:       n.receiver,
+			Integration:    integration,
+			IntegrationIdx: n.integrationIndex,
+			GroupKey:       "{}/{alertname=\"" + n.alertname + "\"}",
+			Status:         n.status,
+			GroupLabels:    map[string]string{"alertname": n.alertname},
+			AlertCount:     len(n.ruleUIDs),
+			Retry:          n.retry,
+			Error:          n.errStr,
+			Duration:       1_000_000,
+			PipelineTime:   ts,
 		}
 		eventValues = append(eventValues, lokiclient.Sample{
 			T: ts,

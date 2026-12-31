@@ -927,6 +927,16 @@ func buildQuery(query Query, uuids []string, filter *ruleFilter) (string, error)
 
 	logql += ` | json`
 
+	if query.GroupKey != nil {
+		logql += fmt.Sprintf(` | groupKey = %q`, *query.GroupKey)
+	}
+	if query.Integration != nil {
+		logql += fmt.Sprintf(` | integration = %q`, *query.Integration)
+	}
+	if query.IntegrationIndex != nil {
+		logql += fmt.Sprintf(` | integrationIdx = %q`, strconv.FormatInt(*query.IntegrationIndex, 10))
+	}
+
 	// Add status filter if specified.
 	if query.Status != nil && *query.Status != "" {
 		logql += fmt.Sprintf(` | status = %q`, *query.Status)
