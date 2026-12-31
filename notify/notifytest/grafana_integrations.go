@@ -17,6 +17,8 @@ import (
 	"github.com/grafana/alerting/receivers/email"
 	emailv0mimir1 "github.com/grafana/alerting/receivers/email/v0mimir1"
 	emailv1 "github.com/grafana/alerting/receivers/email/v1"
+	"github.com/grafana/alerting/receivers/farazsms"
+	farazsmsv1 "github.com/grafana/alerting/receivers/farazsms/v1"
 	"github.com/grafana/alerting/receivers/googlechat"
 	googlechatv1 "github.com/grafana/alerting/receivers/googlechat/v1"
 	"github.com/grafana/alerting/receivers/jira"
@@ -181,6 +183,12 @@ var AllKnownV1ConfigsForTesting = map[schema.IntegrationType]NotifierConfigTest{
 		Version:      schema.V1,
 		Config:       telegramv1.FullValidConfigForTesting,
 		Secrets:      telegramv1.FullValidSecretsForTesting,
+	},
+	farazsms.Type: {
+		NotifierType: farazsms.Type,
+		Version:      schema.V1,
+		Config:       farazsmsv1.FullValidConfigForTesting,
+		Secrets:      farazsmsv1.FullValidSecretsForTesting,
 	},
 	threema.Type: {
 		NotifierType: threema.Type,
@@ -377,6 +385,12 @@ var AllKnownConfigsForTesting = map[IntegrationVersionKey]NotifierConfigTest{
 		Version:      schema.V1,
 		Config:       telegramv1.FullValidConfigForTesting,
 		Secrets:      telegramv1.FullValidSecretsForTesting,
+	},
+	{farazsms.Type, schema.V1}: {
+		NotifierType: farazsms.Type,
+		Version:      schema.V1,
+		Config:       farazsmsv1.FullValidConfigForTesting,
+		Secrets:      farazsmsv1.FullValidSecretsForTesting,
 	},
 	{threema.Type, schema.V1}: {
 		NotifierType: threema.Type,

@@ -17,6 +17,7 @@ import (
 	"github.com/grafana/alerting/receivers/dingding"
 	"github.com/grafana/alerting/receivers/discord"
 	"github.com/grafana/alerting/receivers/email"
+	"github.com/grafana/alerting/receivers/farazsms"
 	"github.com/grafana/alerting/receivers/googlechat"
 	"github.com/grafana/alerting/receivers/jira"
 	"github.com/grafana/alerting/receivers/kafka"
@@ -77,6 +78,7 @@ func TestGetSecretKeysForContactPointType(t *testing.T) {
 		{receiverType: discord.Type, version: schema.V1, expectedSecretFields: []string{"url"}},
 		{receiverType: googlechat.Type, version: schema.V1, expectedSecretFields: []string{"url"}},
 		{receiverType: line.Type, version: schema.V1, expectedSecretFields: []string{"token"}},
+		{receiverType: farazsms.Type, version: schema.V1, expectedSecretFields: []string{"api_key"}},
 		{receiverType: threema.Type, version: schema.V1, expectedSecretFields: []string{"api_secret"}},
 		{receiverType: opsgenie.Type, version: schema.V1, expectedSecretFields: []string{"apiKey"}},
 		{receiverType: webex.Type, version: schema.V1, expectedSecretFields: []string{"bot_token"}},

@@ -15,6 +15,7 @@ import (
 	discordV0 "github.com/grafana/alerting/receivers/discord/v0mimir1"
 	"github.com/grafana/alerting/receivers/email"
 	emailV0 "github.com/grafana/alerting/receivers/email/v0mimir1"
+	"github.com/grafana/alerting/receivers/farazsms"
 	"github.com/grafana/alerting/receivers/googlechat"
 	"github.com/grafana/alerting/receivers/jira"
 	jiraV0 "github.com/grafana/alerting/receivers/jira/v0mimir1"
@@ -76,6 +77,7 @@ func buildSchemaRegistry() (map[schema.IntegrationType]receivers.Manifest, map[s
 		dingding.Manifest,
 		discord.Manifest,
 		email.Manifest,
+		farazsms.Manifest,
 		googlechat.Manifest,
 		jira.Manifest,
 		kafka.Manifest,

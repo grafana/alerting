@@ -5,6 +5,7 @@ const (
 	DingDingType     IntegrationType = "dingding"
 	DiscordType      IntegrationType = "discord"
 	EmailType        IntegrationType = "email"
+	FarazSMSType     IntegrationType = "farazsms"
 	GoogleChatType   IntegrationType = "googlechat"
 	JiraType         IntegrationType = "jira"
 	KafkaType        IntegrationType = "kafka"

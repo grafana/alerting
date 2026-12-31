@@ -29,6 +29,7 @@ import (
 	"github.com/grafana/alerting/models"
 	"github.com/grafana/alerting/notify/notifytest"
 	"github.com/grafana/alerting/receivers"
+	farazsms "github.com/grafana/alerting/receivers/farazsms/v1"
 	line "github.com/grafana/alerting/receivers/line/v1"
 	pushover "github.com/grafana/alerting/receivers/pushover/v1"
 	"github.com/grafana/alerting/receivers/schema"
@@ -260,13 +261,16 @@ func TestHTTPConfig(t *testing.T) {
 				// Deal with notifiers that have hardcoded API URLs.
 				origLine := line.APIURL
 				origPushover := pushover.APIURL
+				origFarazSMS := farazsms.APIURL
 				origThreema := threema.APIURL
 				line.APIURL = testServer.URL
 				pushover.APIURL = testServer.URL
+				farazsms.APIURL = testServer.URL
 				threema.APIURL = testServer.URL
 				defer func() {
 					line.APIURL = origLine
 					pushover.APIURL = origPushover
+					farazsms.APIURL = origFarazSMS
 					threema.APIURL = origThreema
 				}()
 
