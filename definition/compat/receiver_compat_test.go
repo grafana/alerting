@@ -7,9 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-kit/log"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	jsoniter "github.com/json-iterator/go"
 	"github.com/prometheus/alertmanager/config"
+	"github.com/prometheus/alertmanager/notify/test"
 	"github.com/stretchr/testify/require"
 	yamlv3 "go.yaml.in/yaml/v3"
 	"gopkg.in/yaml.v2"
@@ -17,6 +20,7 @@ import (
 	"github.com/grafana/alerting/definition/compat"
 	"github.com/grafana/alerting/notify"
 	"github.com/grafana/alerting/notify/notifytest"
+	"github.com/grafana/alerting/receivers"
 	discord_v0mimir1 "github.com/grafana/alerting/receivers/discord/v0mimir1"
 	jira_v0mimir1 "github.com/grafana/alerting/receivers/jira/v0mimir1"
 	pagerduty_v0mimir1 "github.com/grafana/alerting/receivers/pagerduty/v0mimir1"
@@ -25,6 +29,8 @@ import (
 	telegram_v0mimir1 "github.com/grafana/alerting/receivers/telegram/v0mimir1"
 	receiversTesting "github.com/grafana/alerting/receivers/testing"
 	victorops_v0mimir1 "github.com/grafana/alerting/receivers/victorops/v0mimir1"
+	webhook_v0mimir1 "github.com/grafana/alerting/receivers/webhook/v0mimir1"
+	"github.com/grafana/alerting/templates"
 )
 
 func TestRoundTrip_DefinitionToUpstreamToDefinition(t *testing.T) {
@@ -38,6 +44,139 @@ func TestRoundTrip_DefinitionToUpstreamToDefinition(t *testing.T) {
 	require.Empty(t, original.EmailConfigs[0].ForceImplicitTLS)
 	original.EmailConfigs[0].ForceImplicitTLS = "auto"
 	require.Equal(t, original, roundTripped)
+}
+
+func TestWebhookCompatGrafanaImport(t *testing.T) {
+	const minimal = `
+route:
+  receiver: webhook
+receivers:
+- name: webhook
+  webhook_configs:
+  - url: 'http://localhost:8080/{{ .Status }}'
+`
+	const global = `global:
+  http_config:
+    follow_redirects: false
+    authorization:
+      credentials: test-webhook-credential
+`
+	const structured = global + minimal + `    max_alerts: 3
+    timeout: 2s
+    payload:
+      entries:
+      - value: '{{ .Receiver }}'
+        empty: ''
+        nil_value: null
+        max: 18446744073709551615
+`
+	for _, parser := range []struct {
+		name string
+		load func(string) (*config.Config, error)
+	}{
+		{"fork loader", config.Load},
+		{"Grafana strict YAML v3", func(input string) (*config.Config, error) {
+			// Grafana ExtraConfiguration.parsePrometheusConfig uses this decoder
+			// on the fork's config.Config, with KnownFields for new submissions.
+			var cfg config.Config
+			decoder := yamlv3.NewDecoder(strings.NewReader(input))
+			decoder.KnownFields(true)
+			return &cfg, decoder.Decode(&cfg)
+		}},
+	} {
+		for _, tc := range []struct {
+			name, input, timeoutJSON, storeErr string
+			upstreamTimeout, reloadedTimeout   time.Duration
+			structured, parseErr               bool
+		}{
+			{name: "URL only", input: minimal, timeoutJSON: `"0s"`},
+			{name: "structured", input: structured, timeoutJSON: `"2s"`, upstreamTimeout: 2 * time.Second, reloadedTimeout: 2 * time.Second, structured: true},
+			{name: "millisecond boundary", input: minimal + "    timeout: 1ms\n", timeoutJSON: `"1ms"`, upstreamTimeout: time.Millisecond, reloadedTimeout: time.Millisecond},
+			{name: "below millisecond", input: minimal + "    timeout: 500us\n", timeoutJSON: `"0s"`, upstreamTimeout: 500 * time.Microsecond},
+			{name: "fractional millisecond", input: minimal + "    timeout: 1500us\n", timeoutJSON: `"1ms"`, upstreamTimeout: 1500 * time.Microsecond, reloadedTimeout: time.Millisecond},
+			{name: "negative", input: minimal + "    timeout: -1s\n", timeoutJSON: `"0s"`, upstreamTimeout: -time.Second},
+			{name: "numeric and string key collision", input: minimal + "    payload: {0x2a: numeric, '42': string}\n", storeErr: `mapping key "42" already defined`},
+			{name: "old fork day unit", input: minimal + "    timeout: 1d\n", parseErr: true},
+		} {
+			t.Run(parser.name+"/"+tc.name, func(t *testing.T) {
+				upstream, err := parser.load(tc.input)
+				if tc.parseErr {
+					require.ErrorContains(t, err, "1d")
+					return
+				}
+				require.NoError(t, err)
+				require.Len(t, upstream.Receivers, 1)
+				original := upstream.Receivers[0]
+				require.Equal(t, tc.upstreamTimeout, original.WebhookConfigs[0].Timeout)
+				local := compat.UpstreamReceiverToDefinitionReceiver(original)
+				require.Equal(t, max(tc.upstreamTimeout, 0), time.Duration(local.WebhookConfigs[0].Timeout))
+				// Match Grafana findUnsupportedReceiverFields' complete typed comparison.
+				cmpOpts := cmp.Options{cmp.Exporter(func(reflect.Type) bool { return true }), cmpopts.EquateEmpty()}
+				roundTripped := compat.DefinitionReceiverToUpstreamReceiver(local)
+				if tc.upstreamTimeout < 0 {
+					// Grafana rejects this difference before storage. Check Alerting storage separately below.
+					require.Zero(t, roundTripped.WebhookConfigs[0].Timeout)
+					require.Contains(t, cmp.Diff(original, roundTripped, cmpOpts), "Timeout")
+					cmpOpts = append(cmpOpts, cmpopts.IgnoreFields(*original.WebhookConfigs[0], "Timeout"))
+				}
+				require.Empty(t, cmp.Diff(original, roundTripped, cmpOpts))
+
+				integrations, err := notify.ConfigReceiverToMimirIntegrations(local)
+				require.NoError(t, err)
+				require.Len(t, integrations, 1)
+				require.Equal(t, schema.V0mimir1, integrations[0].Schema.Version)
+				settings, err := integrations[0].ConfigJSON()
+				if tc.storeErr != "" {
+					require.ErrorContains(t, err, tc.storeErr)
+					require.Nil(t, settings)
+					return
+				}
+				require.NoError(t, err)
+				var wire struct {
+					Timeout json.RawMessage `json:"timeout"`
+					Payload json.RawMessage `json:"payload"`
+				}
+				require.NoError(t, json.Unmarshal(settings, &wire))
+				require.Equal(t, tc.timeoutJSON, string(wire.Timeout))
+				decrypt := receiversTesting.DecryptForTesting(nil)
+				loaded, err := webhook_v0mimir1.NewConfig(settings, decrypt)
+				require.NoError(t, err)
+				require.Equal(t, `http://localhost:8080/{{ .Status }}`, loaded.URL.String())
+				require.Equal(t, tc.reloadedTimeout, time.Duration(loaded.Timeout))
+				n, err := webhook_v0mimir1.Factory.NewNotifier(settings, decrypt, receivers.Metadata{}, receivers.NotifierOpts{
+					Template: &templates.Template{Template: test.CreateTmpl(t)}, Logger: log.NewNopLogger(),
+				})
+				require.NoError(t, err)
+				require.True(t, n.SendResolved())
+				if !tc.structured {
+					require.Nil(t, wire.Payload)
+					require.Nil(t, loaded.Payload)
+					require.Zero(t, loaded.MaxAlerts)
+					return
+				}
+				var source string
+				require.NoError(t, json.Unmarshal(wire.Payload, &source))
+				require.NotEmpty(t, source)
+				require.EqualValues(t, 3, loaded.MaxAlerts)
+				httpConfig := loaded.HTTPConfig.ToCommonHTTPClientConfig()
+				require.False(t, httpConfig.FollowRedirects)
+				require.NotNil(t, httpConfig.Authorization)
+				require.Equal(t, "test-webhook-credential", string(httpConfig.Authorization.Credentials))
+				local.WebhookConfigs[0] = &loaded
+				reloaded := compat.DefinitionReceiverToUpstreamReceiver(local)
+				require.Equal(t, map[string]any{"entries": []any{map[string]any{
+					"value": `{{ .Receiver }}`, "empty": "", "nil_value": nil,
+					"max": uint64(18446744073709551615),
+				}}}, reloaded.WebhookConfigs[0].Payload)
+				for _, marshal := range []func(any) ([]byte, error){yaml.Marshal, json.Marshal, jsoniter.ConfigCompatibleWithStandardLibrary.Marshal} {
+					redacted, err := marshal(local)
+					require.NoError(t, err)
+					require.NotContains(t, string(redacted), "localhost:8080")
+					require.NotContains(t, string(redacted), "test-webhook-credential")
+				}
+			})
+		}
+	}
 }
 
 func TestDiscordCompatGrafanaImport(t *testing.T) {

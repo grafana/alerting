@@ -364,8 +364,8 @@ github.com/grafana/loki/pkg/push v0.0.0-20250823105456-332df2b20000 h1:/5LKSYgLm
 github.com/grafana/loki/pkg/push v0.0.0-20250823105456-332df2b20000/go.mod h1:/ZklAgE1i4f3Z8uriXwESmCr1VLF8lBGaJspuaGuf78=
 github.com/grafana/otel-profiling-go v0.5.1 h1:stVPKAFZSa7eGiqbYuG25VcqYksR6iWvF3YH66t4qL8=
 github.com/grafana/otel-profiling-go v0.5.1/go.mod h1:ftN/t5A/4gQI19/8MoWurBEtC6gFw8Dns1sJZ9W4Tls=
-github.com/grafana/prometheus-alertmanager v0.25.1-0.20261124090446-7ae9df087a81 h1:RXqSmUoQ5sfjjCox1FvhGGg+4CSvDfe5fBBv5sZKVi8=
-github.com/grafana/prometheus-alertmanager v0.25.1-0.20261124090446-7ae9df087a81/go.mod h1:Ajv1pRMVzoVFrtx/tUhrMZanPrCHI13PO5X1x1PMxeI=
+github.com/grafana/prometheus-alertmanager v0.25.1-0.20261124090854-f99f94a9c7f2 h1:YNU7m/FkMojXuEpRArmQa2VyEB1ncntVKdWdtSo7FIQ=
+github.com/grafana/prometheus-alertmanager v0.25.1-0.20261124090854-f99f94a9c7f2/go.mod h1:Ajv1pRMVzoVFrtx/tUhrMZanPrCHI13PO5X1x1PMxeI=
 github.com/grpc-ecosystem/go-grpc-prometheus v1.2.0/go.mod h1:8NvIoxWQoOIhqOTXgfV/d3M/q6VIi02HzZEHgUlZvzk=
 github.com/grpc-ecosystem/grpc-gateway v1.16.0/go.mod h1:BDjrQk3hbvj6Nolgz8mAMFbcEtjT1g+wF4CSlocrBnw=
 github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 h1:/Tnpcb2E0Pz/tN9s3bfEY2Q8ePCEX9iuS+cneUwncnw=

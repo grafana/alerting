@@ -46,7 +46,7 @@ type Config struct {
 	HTTPConfig *httpcfg.HTTPClientConfig `yaml:"http_config,omitempty" json:"http_config,omitempty"`
 
 	// URL to send POST request to.
-	URL *receivers.SecretURL `yaml:"url" json:"url"`
+	URL *receivers.SecretTemplateURL `yaml:"url" json:"url"`
 
 	// MaxAlerts is the maximum number of alerts to be sent per webhook message.
 	// Alerts exceeding this threshold will be truncated. Setting this to 0
@@ -56,9 +56,10 @@ type Config struct {
 	// Timeout is the maximum time allowed to invoke the webhook. Setting this to 0
 	// does not impose a timeout.
 	Timeout model.Duration `yaml:"timeout" json:"timeout"`
+	Payload *Payload       `yaml:"payload,omitempty" json:"payload,omitempty"`
 }
 
-// UnmarshalYAML implements the yaml.Unmarshaler interface.
+// UnmarshalYAML uses the native typed payload in upstream YAML.
 func (c *Config) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	*c = DefaultConfig
 	type plain Config
@@ -75,7 +76,7 @@ func NewConfig(jsonData json.RawMessage, decrypt receivers.DecryptFunc) (Config,
 	if err := json.Unmarshal(jsonData, &settings); err != nil {
 		return Config{}, fmt.Errorf("failed to unmarshal settings: %w", err)
 	}
-	if webhookURL, ok, err := decrypt.DecryptSecretURL("url"); ok {
+	if webhookURL, ok, err := decrypt.DecryptSecretTemplateURL("url"); ok {
 		if err != nil {
 			return Config{}, fmt.Errorf("failed to decrypt url: %w", err)
 		}
@@ -150,6 +151,13 @@ var Schema = schema.NewIntegrationSchemaVersion(schema.IntegrationSchemaVersion{
 			Element:      schema.ElementTypeInput,
 			InputType:    schema.InputTypeText,
 			PropertyName: "timeout",
+		},
+		{
+			Label:        "Payload (YAML)",
+			Description:  `YAML source for the custom HTTP body. Leave blank to use the default body. Quote templates used as YAML strings, for example: status: '{{ .Status }}'.`,
+			Element:      schema.ElementTypeTextArea,
+			InputType:    schema.InputTypeText,
+			PropertyName: "payload",
 		},
 		httpcfg.V0HttpConfigOption(),
 	},
