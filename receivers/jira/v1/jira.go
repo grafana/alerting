@@ -295,7 +295,7 @@ func getSearchJql(conf Config, groupID string, firing bool) issueSearch {
 	jql := strings.Builder{}
 
 	if conf.WontFixResolution != "" {
-		fmt.Fprintf(&jql, `resolution != %q and `, conf.WontFixResolution)
+		fmt.Fprintf(&jql, `(resolution is EMPTY or resolution != %q) and `, conf.WontFixResolution)
 	}
 
 	if firing {
