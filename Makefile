@@ -27,6 +27,9 @@ mod-check:
 	GO111MODULE=on go mod verify
 	GO111MODULE=on go mod tidy
 	@git diff --exit-code -- go.sum go.mod
+	GOWORK=off go build ./...
+	GOWORK=off go test -tags netgo -run='^$$' ./...
+	cd testing/alerting-gen && GOWORK=off go build ./... && GOWORK=off go test -run='^$$' ./...
 
 # Tools needed to run linting.
 .tools:
